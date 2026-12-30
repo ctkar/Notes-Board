@@ -6,9 +6,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="theme-color" content="#151a21">
-  <title>Notes 無限溫習白板 v5</title>
+  <title>Notes 無限溫習白板 v6</title>
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./css/app.css?v=v5">
+  <link rel="stylesheet" href="./css/app.css?v=v6">
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -16,7 +16,7 @@
       <div class="topbar-group">
         <button class="icon-btn" id="btnSidebarToggle" type="button" aria-label="開關科目欄" title="科目欄"></button>
         <span class="brand-title" id="activeBoardTitle">CHIN</span>
-        <span class="ver-badge" id="appVerBadge">v5</span>
+        <span class="ver-badge" id="appVerBadge">v6</span>
       </div>
       <div class="topbar-search">
         <input type="search" id="searchInput" placeholder="搜尋筆記跳轉..." aria-label="搜尋筆記" autocomplete="off">
@@ -52,6 +52,7 @@
           <div class="frames-layer" id="framesLayer"></div>
           <svg class="edges-layer" id="edgesLayer" width="1" height="1" overflow="visible"></svg>
           <div class="nodes-layer" id="nodesLayer"></div>
+          <svg class="edge-labels-layer" id="edgeLabelsLayer" width="1" height="1" overflow="visible"></svg>
         </div>
         <div class="snap-guide snap-h hidden" id="snapGuideH"></div>
         <div class="snap-guide snap-v hidden" id="snapGuideV"></div>
@@ -86,6 +87,6 @@
   <div class="toast hidden" id="toastBox" role="status" aria-live="polite"></div>
   <input type="file" id="hiddenFileInput" class="hidden" multiple accept="image/*,.pdf,.doc,.docx,.txt,.md">
   <input type="file" id="hiddenJsonInput" class="hidden" accept=".json,application/json">
-  <script type="module" src="./js/app.js?v=v5"></script>
+  <script type="module" src="./js/app.js?v=v6"></script>
 </body>
 </html>

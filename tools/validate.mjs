@@ -103,6 +103,12 @@ if (!canvasSrcChk.includes("getMaxScale") || !appSrcChk.includes("btnImportAI") 
 if (/\.world-layer\s*\{[^}]*will-change\s*:\s*transform/i.test(cssClean)) {
   errors.push("Permanent will-change on .world-layer causes zoom blur");
 }
+if (!html.includes('id="edgeLabelsLayer"') || !/\.edge-labels-layer\s*\{[^}]*z-index\s*:\s*4/i.test(cssClean) || !/pointer-events\s*:\s*none/i.test(cssClean)) {
+  errors.push("v6 guard failed: missing independent .edge-labels-layer z-index:4 / pointer-events:none");
+}
+if (!viewSrc.includes("edgeLabelsLayer") || !viewSrc.includes("lg.dataset.color") || !canvasSrcChk.includes(".edge-label-g") || !dataSrcChk.includes("estimateEdgeLabelWidth")) {
+  errors.push("v6 guard failed: missing edgeLabelsLayer wiring, color inherit, pointerdown guard, or estimateEdgeLabelWidth");
+}
 
 if (errors.length) {
   console.error("VALIDATE FAILED (" + errors.length + "):");

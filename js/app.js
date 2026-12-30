@@ -1,10 +1,10 @@
-import { SEMANTIC_COLORS, createInitialState, sanitizeEdgeProps, uid } from './data.js?v=v5';
-import { putBlob, uploadToCloudinary } from './idb.js?v=v5';
-import { NotesEngine } from './engine.js?v=v5';
-import { getCurrentUser, loadLocalState, saveLocalState, signInGoogle, syncWithCloud } from './net.js?v=v5';
-import { compileBoardMarkdown } from './export.js?v=v5';
-import { CanvasController } from './canvas.js?v=v5';
-import { WhiteboardView, makeIcon, setBtnContent } from './view.js?v=v5';
+import { SEMANTIC_COLORS, createInitialState, sanitizeEdgeProps, uid } from './data.js?v=v6';
+import { putBlob, uploadToCloudinary } from './idb.js?v=v6';
+import { NotesEngine } from './engine.js?v=v6';
+import { getCurrentUser, loadLocalState, saveLocalState, signInGoogle, syncWithCloud } from './net.js?v=v6';
+import { compileBoardMarkdown } from './export.js?v=v6';
+import { CanvasController } from './canvas.js?v=v6';
+import { WhiteboardView, makeIcon, setBtnContent } from './view.js?v=v6';
 
 const els = {
   sidebar: document.getElementById("sidebar"),
@@ -16,6 +16,7 @@ const els = {
   framesLayer: document.getElementById("framesLayer"),
   edgesLayer: document.getElementById("edgesLayer"),
   nodesLayer: document.getElementById("nodesLayer"),
+  edgeLabelsLayer: document.getElementById("edgeLabelsLayer"),
   guideH: document.getElementById("snapGuideH"),
   guideV: document.getElementById("snapGuideV"),
   marquee: document.getElementById("marqueeBox"),

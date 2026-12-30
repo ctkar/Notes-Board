@@ -29,3 +29,8 @@
 - **現象**：`v5` 初版補丁報 `Anchor mismatch (4 hits): canvas.js motion/anim state`（寫碟前已截停）。
 - **根因**：單行 `this.frameDrag = null;` 重複出現於 constructor、`cleanDrag()`、`endPointer()` 及 `pointercancel()`，5 行連寫亦與 `cleanDrag()` 重疊。
 - **防範**：`mustRep1` 嚴禁傳單行賦值或共用清理區；必附唯一鄰行（如 `this.pointers = new Map();`），並在寫碟前斷言零殘留舊常數（如 `MAX_SCALE`）。
+
+## 6. 對稱交叉邊膠囊避讓禁止整欄同移（X-Crossing Symmetry）
+- **現象**：v6 首輪 `tools/test.mjs` Test 14 報 `autoLayout edge labels collide: 1 vs 2` 並觸發全數回滾。
+- **根因**：`a1->b2` 與 `a2->b1` 對稱 X 交叉邊中點相同，對較上嘅 `b1` 整欄下推會同時移動 `b1` 同 `b2`，令兩邊中點同步下移 `32px` 永遠唔會拉開。
+- **防範**：`separateEdgeLabels()` 共用於 `resolveImportClearance` 同 `autoLayoutEdgesOnly`：碰撞時比較 `R1.id !== R2.id`（同右端則比 `L`）並嚴格只下推較大 `y` 嘅獨立端點及其下方節點，再最多重算 8 輪。

@@ -317,7 +317,7 @@ export class CanvasController {
 
     st.addEventListener("pointerdown", (e) => {
       if (e.button === 2) return;
-      if (e.target.closest("button, input, textarea, .zoom-hud, .minimap-box, .bottom-dock")) return;
+      if (e.target.closest("button, input, textarea, .zoom-hud, .minimap-box, .bottom-dock, .edge-label-g")) return;
       this.cancelAnim();
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 

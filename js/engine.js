@@ -1,4 +1,4 @@
-import { cloneData, createEmptyBoard, createInitialState, mergeAllBoards, parseImportPayload, sanitizeColor, sanitizeEdgeProps, uid, validateBackupPayload } from './data.js?v=v5';
+import { cloneData, createEmptyBoard, createInitialState, mergeAllBoards, parseImportPayload, sanitizeColor, sanitizeEdgeProps, uid, validateBackupPayload, NODE_LAYOUT_W, NODE_LAYOUT_H, estimateEdgeLabelWidth, edgeLabelGap } from './data.js?v=v6';
 
 export const MAX_HISTORY = 20;
 
@@ -199,7 +199,7 @@ export class NotesEngine {
         title: n.title,
         x: Math.round(n.x + offX),
         y: Math.round(n.y + offY),
-        w: 220,
+        w: NODE_LAYOUT_W,
         h: n.items.length >= 2 ? 118 : 112,
         mastery: n.mastery,
         color: n.color,
@@ -240,6 +240,7 @@ export class NotesEngine {
       };
       edgeCount++;
     }
+    this.resolveImportClearance(targetBoard, [...nodeKeyMap.values()], [...frameKeyMap.values()]);
     this.touchBoard(targetBoard);
     this.emit(parsed.mode === "board" ? "board" : "import");
     return {
@@ -592,6 +593,195 @@ export class NotesEngine {
     return true;
   }
 
+  separateEdgeLabels(board, edgesToCheck, effH, shiftColDownFn) {
+    const labeled = (edgesToCheck || []).filter((e) => Boolean(e.label && e.label.trim()));
+    if (labeled.length < 2) return;
+    for (let pass = 0; pass < 8; pass++) {
+      let changed = false;
+      const metas = labeled.map((e) => {
+        const na = board.nodes[e.from];
+        const nb = board.nodes[e.to];
+        if (!na || !nb) return null;
+        const L = na.x <= nb.x ? na : nb;
+        const R = na.x <= nb.x ? nb : na;
+        return {
+          e, L, R,
+          mx: (L.x + R.x + NODE_LAYOUT_W) / 2,
+          my: (L.y + effH(L) / 2 + R.y + effH(R) / 2) / 2,
+          w: estimateEdgeLabelWidth(e.label)
+        };
+      }).filter(Boolean).sort((p, q) => p.mx - q.mx || p.my - q.my);
+      for (let i = 0; i < metas.length && !changed; i++) {
+        for (let j = i + 1; j < metas.length; j++) {
+          const p = metas[i];
+          const q = metas[j];
+          if (Math.abs(q.mx - p.mx) >= (p.w + q.w) / 2 + 8) continue;
+          if (Math.abs(p.my - q.my) >= 28) continue;
+          let mover = null;
+          if (p.R.id !== q.R.id) {
+            mover = p.R.y > q.R.y ? p.R : (q.R.y > p.R.y ? q.R : (p.R.id > q.R.id ? p.R : q.R));
+          } else if (p.L.id !== q.L.id) {
+            mover = p.L.y > q.L.y ? p.L : (q.L.y > p.L.y ? q.L : (p.L.id > q.L.id ? p.L : q.L));
+          }
+          if (mover) {
+            shiftColDownFn(mover, 72);
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (!changed) break;
+    }
+  }
+
+  resolveImportClearance(board, nodeIds, frameIds) {
+    const nSet = new Set(nodeIds || []);
+    const fSet = new Set(frameIds || []);
+    if (!nSet.size) return;
+    const impEdges = this.getLiveEdges(board).filter((e) => nSet.has(e.from) && nSet.has(e.to));
+    if (!impEdges.length) return;
+    const now = Date.now();
+    const movedIds = new Set();
+    const effH = (n) => Math.max(NODE_LAYOUT_H, Number(n.h) || NODE_LAYOUT_H);
+    const getGroupNodes = (frameId) => {
+      const list = [];
+      for (const nid of nSet) {
+        const n = board.nodes[nid];
+        if (n && !n.deletedAt && (n.frameId || null) === (frameId || null)) list.push(n);
+      }
+      return list;
+    };
+    const shiftSubtreeRight = (anchorNode, dx) => {
+      if (dx <= 0) return;
+      const fid = anchorNode.frameId || null;
+      const minX = anchorNode.x - 16;
+      if ((fid && fSet.has(fid) && board.frames[fid]) || !fid) {
+        for (const n of getGroupNodes(fid)) {
+          if (n.x >= minX) { n.x = Math.round(n.x + dx); n.updatedAt = now; movedIds.add(n.id); }
+        }
+      } else {
+        anchorNode.x = Math.round(anchorNode.x + dx);
+        anchorNode.updatedAt = now;
+        movedIds.add(anchorNode.id);
+      }
+    };
+    const shiftColumnDown = (fid, baseNode, dy) => {
+      if (dy <= 0) return;
+      for (const n of getGroupNodes(fid)) {
+        if (n.y >= baseNode.y - 4 && Math.abs(n.x - baseNode.x) < NODE_LAYOUT_W * 0.85) {
+          n.y = Math.round(n.y + dy);
+          n.updatedAt = now;
+          movedIds.add(n.id);
+        }
+      }
+    };
+    const sorted = [...impEdges].sort((e1, e2) => {
+      const a1 = board.nodes[e1.from];
+      const b1 = board.nodes[e1.to];
+      const a2 = board.nodes[e2.from];
+      const b2 = board.nodes[e2.to];
+      return Math.min(a1.x, b1.x) - Math.min(a2.x, b2.x) || Math.min(a1.y, b1.y) - Math.min(a2.y, b2.y);
+    });
+    for (let pass = 0; pass < 3; pass++) {
+      let changed = false;
+      for (const e of sorted) {
+        const na = board.nodes[e.from];
+        const nb = board.nodes[e.to];
+        if (!na || !nb) continue;
+        const hasLabel = Boolean(e.label && e.label.trim());
+        if (Math.abs(na.x - nb.x) >= NODE_LAYOUT_W * 0.65) {
+          const L = na.x <= nb.x ? na : nb;
+          const R = na.x <= nb.x ? nb : na;
+          const gap = R.x - (L.x + NODE_LAYOUT_W);
+          const need = edgeLabelGap(e.label);
+          if (gap < need) {
+            const dx = Math.ceil(need - gap);
+            if (L.frameId !== R.frameId && R.frameId && fSet.has(R.frameId) && board.frames[R.frameId]) {
+              const startFx = board.frames[R.frameId].x;
+              for (const fid of fSet) {
+                const f = board.frames[fid];
+                if (f && !f.deletedAt && f.x >= startFx - 4) {
+                  f.x = Math.round(f.x + dx);
+                  f.updatedAt = now;
+                  for (const n of getGroupNodes(fid)) { n.x = Math.round(n.x + dx); n.updatedAt = now; movedIds.add(n.id); }
+                }
+              }
+            } else {
+              shiftSubtreeRight(R, dx);
+            }
+            changed = true;
+          }
+        } else {
+          const T = na.y <= nb.y ? na : nb;
+          const B = na.y <= nb.y ? nb : na;
+          const vGap = B.y - (T.y + effH(T));
+          const needV = hasLabel ? 56 : 36;
+          if (vGap < needV) {
+            shiftColumnDown(B.frameId || null, B, Math.ceil(needV - vGap));
+            changed = true;
+          }
+        }
+      }
+      if (!changed) break;
+    }
+    for (const e of sorted) {
+      const na = board.nodes[e.from];
+      const nb = board.nodes[e.to];
+      if (!na || !nb || !(e.label && e.label.trim())) continue;
+      const mx = (na.x + nb.x + NODE_LAYOUT_W) / 2;
+      const my = (na.y + effH(na) / 2 + nb.y + effH(nb) / 2) / 2;
+      const lw = estimateEdgeLabelWidth(e.label);
+      for (const nid of nSet) {
+        if (nid === na.id || nid === nb.id) continue;
+        const mid = board.nodes[nid];
+        if (!mid || mid.deletedAt || (mid.frameId || null) !== (na.frameId || null)) continue;
+        const mh = effH(mid);
+        if (mx + lw / 2 > mid.x - 4 && mx - lw / 2 < mid.x + NODE_LAYOUT_W + 4 && my + 14 > mid.y - 4 && my - 14 < mid.y + mh + 4) {
+          const dy = Math.max(0, Math.round(my + 42) - mid.y);
+          if (dy > 0) shiftColumnDown(mid.frameId || null, mid, dy);
+        }
+      }
+    }
+    this.separateEdgeLabels(board, sorted, effH, (mover, dy) => shiftColumnDown(mover.frameId || null, mover, dy));
+    const expanded = [];
+    for (const fid of fSet) {
+      const f = board.frames[fid];
+      if (!f || f.deletedAt) continue;
+      const members = getGroupNodes(fid);
+      if (!members.some((n) => movedIds.has(n.id))) continue;
+      let maxR = f.x + f.w;
+      let maxB = f.y + f.h;
+      for (const n of members) {
+        maxR = Math.max(maxR, n.x + NODE_LAYOUT_W + 32);
+        maxB = Math.max(maxB, n.y + effH(n) + 32);
+      }
+      const nw = Math.round(maxR - f.x);
+      const nh = Math.round(maxB - f.y);
+      if (nw > f.w || nh > f.h) {
+        f.w = Math.max(f.w, nw);
+        f.h = Math.max(f.h, nh);
+        f.updatedAt = now;
+        expanded.push(f);
+      }
+    }
+    if (expanded.length) {
+      const liveF = [...fSet].map((id) => board.frames[id]).filter((f) => f && !f.deletedAt).sort((a, b) => a.x - b.x);
+      for (let i = 0; i < liveF.length; i++) {
+        const f1 = liveF[i];
+        for (let j = i + 1; j < liveF.length; j++) {
+          const f2 = liveF[j];
+          const yOverlap = f1.y < f2.y + f2.h && f1.y + f1.h > f2.y;
+          if (yOverlap && f2.x < f1.x + f1.w + 40) {
+            const pushX = Math.round(f1.x + f1.w + 40 - f2.x);
+            f2.x += pushX;
+            f2.updatedAt = now;
+            for (const n of getGroupNodes(f2.id)) { n.x = Math.round(n.x + pushX); n.updatedAt = now; }
+          }
+        }
+      }
+    }
+  }
+
   autoLayoutEdgesOnly() {
     const b = this.getBoard();
     const nodes = this.getLiveNodes(b);
@@ -605,17 +795,17 @@ export class NotesEngine {
       groups.get(gk).push(n);
     }
     const now = Date.now();
+    const effH = (n) => Math.max(NODE_LAYOUT_H, Number(n.h) || NODE_LAYOUT_H);
     let cursorY = 80;
     for (const [gk, gNodes] of groups.entries()) {
       const idSet = new Set(gNodes.map((n) => n.id));
+      const gEdges = edges.filter((e) => idSet.has(e.from) && idSet.has(e.to));
       const adj = new Map();
       const indeg = new Map();
       for (const n of gNodes) { adj.set(n.id, []); indeg.set(n.id, 0); }
-      for (const e of edges) {
-        if (idSet.has(e.from) && idSet.has(e.to)) {
-          adj.get(e.from).push(e.to);
-          indeg.set(e.to, (indeg.get(e.to) || 0) + 1);
-        }
+      for (const e of gEdges) {
+        adj.get(e.from).push(e.to);
+        indeg.set(e.to, (indeg.get(e.to) || 0) + 1);
       }
       const layer = new Map();
       const queue = gNodes.filter((n) => (indeg.get(n.id) || 0) === 0).map((n) => n.id);
@@ -636,37 +826,97 @@ export class NotesEngine {
         cols.get(c).push(n);
       }
       const colKeys = [...cols.keys()].sort((a, z) => a - z);
-      const baseX = gk === "__free__" ? 80 : 110;
-      const baseY = gk === "__free__" ? cursorY : cursorY + 46;
-      let maxRows = 1;
+      const baseX = gk === "__free__" ? 80 : 112;
+      const baseY = gk === "__free__" ? cursorY : cursorY + 48;
+      const colX = new Map();
+      if (colKeys.length) colX.set(colKeys[0], baseX);
+      for (let i = 0; i < colKeys.length - 1; i++) {
+        const c1 = colKeys[i];
+        const c2 = colKeys[i + 1];
+        let gap = 104;
+        for (const e of gEdges) {
+          const lf = layer.get(e.from);
+          const lt = layer.get(e.to);
+          if ((lf === c1 && lt === c2) || (lf === c2 && lt === c1)) {
+            gap = Math.max(gap, edgeLabelGap(e.label));
+          }
+        }
+        colX.set(c2, colX.get(c1) + NODE_LAYOUT_W + gap);
+      }
       const colPos = new Map();
       for (const ck of colKeys) {
         const arr = cols.get(ck);
         arr.sort((a, z) => {
           const avgY = (nid) => {
-            const parents = edges.filter((e) => e.to === nid && colPos.has(e.from)).map((e) => colPos.get(e.from));
+            const parents = gEdges.filter((e) => e.to === nid && colPos.has(e.from)).map((e) => colPos.get(e.from));
             return parents.length ? parents.reduce((s, v) => s + v, 0) / parents.length : 0;
           };
           return avgY(a.id) - avgY(z.id) || a.y - z.y;
         });
-        if (arr.length > maxRows) maxRows = arr.length;
+        const hasColLabel = gEdges.some((e) => layer.get(e.from) === ck && layer.get(e.to) === ck && Boolean(e.label && e.label.trim()));
+        const rowStep = hasColLabel ? 216 : 180;
         arr.forEach((n, idx) => {
-          n.x = baseX + ck * 290;
-          n.y = baseY + idx * 164;
+          n.x = colX.get(ck);
+          n.y = baseY + idx * rowStep;
           n.updatedAt = now;
           colPos.set(n.id, n.y);
         });
       }
-      const blockW = Math.max(1, colKeys.length) * 290 + 40;
-      const blockH = maxRows * 164 + 40;
+      const shiftColDown = (anchor, dy) => {
+        const arr = cols.get(layer.get(anchor.id)) || [];
+        for (const n of arr) {
+          if (n.y >= anchor.y - 4) { n.y = Math.round(n.y + dy); n.updatedAt = now; }
+        }
+      };
+      const sortedEdges = [...gEdges].sort((e1, e2) => {
+        const a1 = b.nodes[e1.from];
+        const b1 = b.nodes[e1.to];
+        const a2 = b.nodes[e2.from];
+        const b2 = b.nodes[e2.to];
+        return (a1.x + b1.x) - (a2.x + b2.x) || (a1.y + b1.y) - (a2.y + b2.y);
+      });
+      for (const e of sortedEdges) {
+        if (!(e.label && e.label.trim())) continue;
+        const na = b.nodes[e.from];
+        const nb = b.nodes[e.to];
+        const mx = (na.x + nb.x + NODE_LAYOUT_W) / 2;
+        const my = (na.y + effH(na) / 2 + nb.y + effH(nb) / 2) / 2;
+        const lw = estimateEdgeLabelWidth(e.label);
+        for (const mid of gNodes) {
+          if (mid.id === na.id || mid.id === nb.id) continue;
+          const mh = effH(mid);
+          if (mx + lw / 2 > mid.x - 4 && mx - lw / 2 < mid.x + NODE_LAYOUT_W + 4 && my + 14 > mid.y - 4 && my - 14 < mid.y + mh + 4) {
+            const dy = Math.max(0, Math.round(my + 42) - mid.y);
+            if (dy > 0) shiftColDown(mid, dy);
+          }
+        }
+      }
+      this.separateEdgeLabels(b, sortedEdges, effH, shiftColDown);
+      for (const ck of colKeys) {
+        const arr = (cols.get(ck) || []).sort((a, z) => a.y - z.y);
+        for (let i = 1; i < arr.length; i++) {
+          const minTop = arr[i - 1].y + effH(arr[i - 1]) + 28;
+          if (arr[i].y < minTop) { arr[i].y = Math.round(minTop); arr[i].updatedAt = now; }
+        }
+      }
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const n of gNodes) {
+        minX = Math.min(minX, n.x);
+        minY = Math.min(minY, n.y);
+        maxX = Math.max(maxX, n.x + NODE_LAYOUT_W);
+        maxY = Math.max(maxY, n.y + effH(n));
+      }
       if (gk !== "__free__" && b.frames[gk] && !b.frames[gk].deletedAt) {
-        b.frames[gk].x = baseX - 30;
-        b.frames[gk].y = baseY - 46;
-        b.frames[gk].w = blockW;
-        b.frames[gk].h = blockH + 36;
+        b.frames[gk].x = minX - 32;
+        b.frames[gk].y = minY - 48;
+        b.frames[gk].w = Math.max(280, (maxX - minX) + 64);
+        b.frames[gk].h = Math.max(180, (maxY - minY) + 84);
         b.frames[gk].updatedAt = now;
       }
-      cursorY += blockH + 96;
+      cursorY = maxY + 112;
     }
     this.touchBoard(b);
     this.emit("layout");

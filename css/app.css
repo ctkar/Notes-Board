@@ -347,9 +347,11 @@ html[data-ui-mode="desktop"] .sidebar.collapsed { display: none; }
 .world-layer { position: absolute; top: 0; left: 0; width: 0; height: 0; transform-origin: 0 0; }
 .world-layer.in-motion { will-change: transform; }
 .frames-layer, .nodes-layer { position: absolute; top: 0; left: 0; }
-.edges-layer { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; z-index: 2; }
+.edges-layer, .edge-labels-layer { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
 .frames-layer { z-index: 1; }
+.edges-layer { z-index: 2; }
 .nodes-layer { z-index: 3; }
+.edge-labels-layer { z-index: 4; }
 
 /* Semantic Color Mapping for Frames, Nodes & Edges */
 [data-color="slate"] { --sc-line: var(--c-slate-line); --sc-border: var(--c-slate-border); --sc-soft: var(--c-slate-soft); --sc-pill: var(--c-slate-pill); --sc-ink: var(--c-slate-ink); }
@@ -528,6 +530,7 @@ html[data-ui-mode="desktop"] .sidebar.collapsed { display: none; }
 .edge-line[data-color] { stroke: var(--sc-line); }
 .edge-line.dimmed { opacity: 0.14; }
 .edge-label-g { pointer-events: auto; cursor: pointer; }
+.edge-label-g.dimmed { opacity: 0.16; }
 .edge-label-bg { fill: var(--surface); stroke: var(--c-slate-border); stroke-width: 1.4; }
 .edge-label-bg[data-color] { stroke: var(--sc-line); }
 .edge-label-bg.is-badge { fill: var(--sc-pill); stroke: var(--sc-line); }

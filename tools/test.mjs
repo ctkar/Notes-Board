@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createInitialState, mergeAllBoards, sanitizeCloudUrl, stripBinaryForCloud, validateBackupPayload } from '../js/data.js';
+import { createInitialState, mergeAllBoards, sanitizeCloudUrl, stripBinaryForCloud, validateBackupPayload, NODE_LAYOUT_W, NODE_LAYOUT_H, estimateEdgeLabelWidth } from '../js/data.js';
 import { NotesEngine, MAX_HISTORY } from '../js/engine.js';
 import { compileBoardMarkdown } from '../js/export.js';
 
@@ -226,6 +226,80 @@ test('13. renameBoard & deleteBoard soft-delete with last-board guard & Undo', (
   for (const b of eng.getLiveBoards().slice(0, -1)) eng.deleteBoard(b.id);
   const last = eng.getLiveBoards()[0];
   assert.equal(eng.deleteBoard(last.id), false);
+});
+
+test('14. v6 edge label clearance & vertical stagger on import & autoLayout', () => {
+  const eng = new NotesEngine(createInitialState(1000));
+  eng.setActiveBoard('ENG');
+  const longLbl = '十二個中文字嘅超長標籤測試';
+  const flow = JSON.stringify({
+    format: 'notes-board-import/v1', mode: 'flow',
+    frames: [{ key: 'f1', title: 'Chain', color: 'blue', x: 0, y: 0, w: 720, h: 220 }],
+    nodes: [
+      { key: 'a', title: 'A', frameKey: 'f1', x: 30, y: 60, items: [{ type: 'text', name: 'N', text: '1' }] },
+      { key: 'b', title: 'B', frameKey: 'f1', x: 290, y: 60, items: [{ type: 'text', name: 'N', text: '2' }] },
+      { key: 'c', title: 'C', frameKey: 'f1', x: 550, y: 60, items: [{ type: 'text', name: 'N', text: '3' }] },
+      { key: 'd', title: 'D', frameKey: 'f1', x: 810, y: 60, items: [{ type: 'text', name: 'N', text: '4' }] }
+    ],
+    edges: [
+      { from: 'a', to: 'b', label: '觸發惡性循環' },
+      { from: 'b', to: 'c', label: '四層模架' },
+      { from: 'c', to: 'd', label: longLbl },
+      { from: 'a', to: 'c', label: '黃金五步' }
+    ]
+  });
+  const r = eng.importGeminiPayload(flow, { anchorX: 0, anchorY: 0 });
+  assert.equal(r.nodeCount, 4);
+  const impNodes = eng.getLiveNodes().sort((x, y) => x.x - y.x);
+  const [na, nb, nc, nd] = impNodes;
+  const gapAB = nb.x - (na.x + NODE_LAYOUT_W);
+  const gapBC = nc.x - (nb.x + NODE_LAYOUT_W);
+  const gapCD = nd.x - (nc.x + NODE_LAYOUT_W);
+  assert.ok(gapAB >= estimateEdgeLabelWidth('觸發惡性循環') + 40, 'gapAB too small: ' + gapAB);
+  assert.ok(gapBC >= estimateEdgeLabelWidth('四層模架') + 40, 'gapBC too small: ' + gapBC);
+  assert.ok(gapCD >= estimateEdgeLabelWidth(longLbl) + 40, 'gapCD too small: ' + gapCD);
+  const fr = eng.getBoard().frames[na.frameId];
+  assert.ok(fr.x + fr.w >= nd.x + NODE_LAYOUT_W + 24, "frame did not expand horizontally");
+  const mxAC = (na.x + nc.x + NODE_LAYOUT_W) / 2;
+  const myAC = (na.y + NODE_LAYOUT_H / 2 + nc.y + NODE_LAYOUT_H / 2) / 2;
+  const hitB = (mxAC > nb.x && mxAC < nb.x + NODE_LAYOUT_W && myAC + 11 > nb.y && myAC - 11 < nb.y + NODE_LAYOUT_H);
+  assert.equal(hitB, false, "skip-edge label overlaps intermediate card B");
+  assert.equal(eng.undo(), true);
+  assert.equal(eng.getLiveNodes().length, 0);
+
+  const f2 = eng.addFrame({ title: 'Cross', x: 0, y: 0, w: 420, h: 320 });
+  const a1 = eng.addNode({ title: 'A1', x: 20, y: 20 });
+  const a2 = eng.addNode({ title: 'A2', x: 20, y: 120 });
+  const b1 = eng.addNode({ title: 'B1', x: 200, y: 20 });
+  const b2 = eng.addNode({ title: 'B2', x: 200, y: 120 });
+  eng.addEdge(a1.id, b1.id, '觸發惡性循環');
+  eng.addEdge(a1.id, b2.id, '四層模架');
+  eng.addEdge(a2.id, b1.id, '黃金五步');
+  eng.addEdge(a2.id, b2.id, '因果');
+  const prevX = b1.x;
+  eng.autoLayoutEdgesOnly();
+  const bObj = eng.getBoard();
+  for (const id of [a1.id, a2.id, b1.id, b2.id]) assert.equal(bObj.nodes[id].frameId, f2.id);
+  assert.ok(bObj.nodes[b1.id].x - (bObj.nodes[a1.id].x + NODE_LAYOUT_W) >= 156, 'autoLayout gap < 156');
+  const mids = eng.getLiveEdges().map((e) => {
+    const u = bObj.nodes[e.from];
+    const v = bObj.nodes[e.to];
+    return { mx: (u.x + v.x + NODE_LAYOUT_W) / 2, my: (u.y + v.y + NODE_LAYOUT_H) / 2, w: estimateEdgeLabelWidth(e.label) };
+  });
+  for (let i = 0; i < mids.length; i++) {
+    for (let j = i + 1; j < mids.length; j++) {
+      const overlap = Math.abs(mids[i].mx - mids[j].mx) < (mids[i].w + mids[j].w) / 2 && Math.abs(mids[i].my - mids[j].my) < 24;
+      assert.equal(overlap, false, "autoLayout edge labels collide: " + i + " vs " + j);
+    }
+  }
+  const f2After = bObj.frames[f2.id];
+  for (const id of [a1.id, a2.id, b1.id, b2.id]) {
+    const n = bObj.nodes[id];
+    assert.ok(f2After.x + f2After.w >= n.x + NODE_LAYOUT_W + 20);
+    assert.ok(f2After.y + f2After.h >= n.y + NODE_LAYOUT_H + 20);
+  }
+  assert.equal(eng.undo(), true);
+  assert.equal(eng.getBoard().nodes[b1.id].x, prevX);
 });
 
 console.log('ALL ' + passed + ' TESTS PASSED.');

@@ -317,3 +317,20 @@ export function parseImportPayload(rawInput) {
 
   return { mode, boardName, frames, nodes, edges };
 }
+
+export const NODE_LAYOUT_W = 224;
+export const NODE_LAYOUT_H = 140;
+
+export function estimateEdgeLabelWidth(str) {
+  const s = String(str || '').trim();
+  if (!s) return 24;
+  let units = 0;
+  for (const ch of s) units += ch.charCodeAt(0) > 127 ? 12.6 : 7.4;
+  return Math.max(36, Math.ceil(units + 22));
+}
+
+export function edgeLabelGap(label) {
+  const s = String(label || '').trim();
+  if (!s) return 104;
+  return Math.max(156, estimateEdgeLabelWidth(s) + 52);
+}

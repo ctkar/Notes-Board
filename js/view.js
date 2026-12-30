@@ -1,5 +1,5 @@
-import { getBlob } from './idb.js?v=v5';
-import { SEMANTIC_COLORS, sanitizeCloudUrl, sanitizeEdgeProps } from './data.js?v=v5';
+import { getBlob } from './idb.js?v=v6';
+import { SEMANTIC_COLORS, sanitizeCloudUrl, sanitizeEdgeProps, estimateEdgeLabelWidth } from './data.js?v=v6';
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -413,12 +413,16 @@ export class WhiteboardView {
 
   renderEdges() {
     const svg = this.els.edgesLayer;
+    const lblSvg = this.els.edgeLabelsLayer;
     const b = this.engine.getBoard();
     const edges = this.engine.getLiveEdges(b);
     const focusSet = this.engine.getFocusSet();
     const existing = new Map();
     for (const el of [...svg.children]) existing.set(el.dataset.id, el);
+    const existingLabels = new Map();
+    for (const el of [...lblSvg.children]) existingLabels.set(el.dataset.id, el);
     const keep = new Set();
+    const pendingLabels = [];
 
     for (const e of edges) {
       const a = b.nodes[e.from];
@@ -438,25 +442,32 @@ export class WhiteboardView {
         arrEnd.setAttribute("class", "edge-line edge-arrow-end");
         const arrStart = document.createElementNS(SVG_NS, "path");
         arrStart.setAttribute("class", "edge-line edge-arrow-start");
-        const lg = document.createElementNS(SVG_NS, "g");
+        g.append(hit, line, arrEnd, arrStart);
+        hit.addEventListener("dblclick", (ev) => { ev.stopPropagation(); this.handlers.onEditEdge(e.id); });
+        svg.appendChild(g);
+      }
+
+      let lg = existingLabels.get(e.id);
+      if (!lg) {
+        lg = document.createElementNS(SVG_NS, "g");
         lg.setAttribute("class", "edge-label-g");
+        lg.dataset.id = e.id;
         const rect = document.createElementNS(SVG_NS, "rect");
         rect.setAttribute("class", "edge-label-bg");
         rect.setAttribute("rx", "11");
         const txt = document.createElementNS(SVG_NS, "text");
         txt.setAttribute("class", "edge-label-txt");
         lg.append(rect, txt);
-        g.append(hit, line, arrEnd, arrStart, lg);
-        const openEdit = (ev) => { ev.stopPropagation(); this.handlers.onEditEdge(e.id); };
-        hit.addEventListener("dblclick", openEdit);
-        lg.addEventListener("click", openEdit);
-        svg.appendChild(g);
+        lg.addEventListener("click", (ev) => { ev.stopPropagation(); this.handlers.onEditEdge(e.id); });
+        lblSvg.appendChild(lg);
       }
 
       const ep = sanitizeEdgeProps(e);
       const geo = computeEdgeGeometry(a, z, ep.style);
       const dimmed = Boolean(focusSet && (!focusSet.has(e.from) || !focusSet.has(e.to)));
       g.dataset.color = ep.color;
+      lg.dataset.color = ep.color;
+      lg.classList.toggle("dimmed", dimmed);
 
       g.querySelector(".edge-hit").setAttribute("d", geo.d);
       const lineEl = g.querySelector(".edge-line");
@@ -481,23 +492,38 @@ export class WhiteboardView {
 
       const hasLabel = Boolean(e.label && e.label.trim());
       const shownLabel = hasLabel ? e.label.trim() : "+";
-      const w = hasLabel ? estimateLabelWidth(shownLabel) : 24;
-      const rect = g.querySelector(".edge-label-bg");
-      rect.setAttribute("x", String((geo.mx - w / 2).toFixed(1)));
-      rect.setAttribute("y", String((geo.my - 11).toFixed(1)));
-      rect.setAttribute("width", String(w));
+      const w = hasLabel ? estimateEdgeLabelWidth(shownLabel) : 24;
+      pendingLabels.push({ lg, mx: geo.mx, my: geo.my, w, hasLabel, shownLabel, color: ep.color });
+    }
+
+    pendingLabels.sort((a, z) => (z.hasLabel ? 1 : 0) - (a.hasLabel ? 1 : 0) || a.mx - z.mx || a.my - z.my);
+    const placed = [];
+    const yOffsets = [0, 26, -26, 52, -52, 78, -78, 104, -104];
+    for (const item of pendingLabels) {
+      let cy = item.my;
+      for (const dy of yOffsets) {
+        const candY = item.my + dy;
+        const hit = placed.some((p) => Math.abs(item.mx - p.mx) < (item.w + p.w) / 2 + 6 && Math.abs(candY - p.cy) < 25);
+        if (!hit) { cy = candY; break; }
+      }
+      placed.push({ mx: item.mx, cy, w: item.w });
+      const rect = item.lg.querySelector(".edge-label-bg");
+      rect.setAttribute("x", String((item.mx - item.w / 2).toFixed(1)));
+      rect.setAttribute("y", String((cy - 11).toFixed(1)));
+      rect.setAttribute("width", String(item.w));
       rect.setAttribute("height", "22");
-      rect.dataset.color = ep.color;
-      rect.classList.toggle("is-badge", hasLabel);
-      const txt = g.querySelector(".edge-label-txt");
-      txt.setAttribute("x", String(geo.mx.toFixed(1)));
-      txt.setAttribute("y", String(geo.my.toFixed(1)));
-      txt.classList.toggle("is-badge", hasLabel);
-      txt.classList.toggle("is-empty", !hasLabel);
-      txt.textContent = shownLabel;
+      rect.dataset.color = item.color;
+      rect.classList.toggle("is-badge", item.hasLabel);
+      const txt = item.lg.querySelector(".edge-label-txt");
+      txt.setAttribute("x", String(item.mx.toFixed(1)));
+      txt.setAttribute("y", String(cy.toFixed(1)));
+      txt.classList.toggle("is-badge", item.hasLabel);
+      txt.classList.toggle("is-empty", !item.hasLabel);
+      txt.textContent = item.shownLabel;
     }
 
     for (const [id, el] of existing.entries()) { if (!keep.has(id)) el.remove(); }
+    for (const [id, el] of existingLabels.entries()) { if (!keep.has(id)) el.remove(); }
   }
 
   renderMinimap() {
