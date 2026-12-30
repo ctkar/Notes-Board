@@ -34,3 +34,8 @@
 - **現象**：v6 首輪 `tools/test.mjs` Test 14 報 `autoLayout edge labels collide: 1 vs 2` 並觸發全數回滾。
 - **根因**：`a1->b2` 與 `a2->b1` 對稱 X 交叉邊中點相同，對較上嘅 `b1` 整欄下推會同時移動 `b1` 同 `b2`，令兩邊中點同步下移 `32px` 永遠唔會拉開。
 - **防範**：`separateEdgeLabels()` 共用於 `resolveImportClearance` 同 `autoLayoutEdgesOnly`：碰撞時比較 `R1.id !== R2.id`（同右端則比 `L`）並嚴格只下推較大 `y` 嘅獨立端點及其下方節點，再最多重算 8 輪。
+
+## 7. v7 語義縮放、pointercancel 漏回滾節點拖拉與疊檔外廓避讓
+- **現象**：`68%` 縮放下 18/18 張卡標題出現 `…` 截斷、13 條框內膠囊壓卡及重複 `STACK / N` 雜訊；`canvas.js` `pointercancel` 只回滾分區框，中斷節點拖拉或 marquee 會誤提交半途狀態。
+- **根因**：4 個檔案殘留 `w: 220`／`h: 112`（與 CSS `224px` 脫節）、匯入器預設欄距 `290px`、垂直邊淨空僅 `56px` 且未計入疊檔 `translate(10px,-10px)` 外廓；`pointercancel` 缺 `this.drag` 與 `this.marquee` 分支。
+- **防範**：統一 `NODE_LAYOUT_W=224`／`NODE_LAYOUT_H=148`、補齊 `auditBoardClearance`＋Test 15 零重疊斷言、純 CSS 3 級語義縮放、場景工具列收斂及 `validate.mjs` v7 全鏈回歸鎖。

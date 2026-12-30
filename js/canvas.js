@@ -1,3 +1,5 @@
+import { NODE_LAYOUT_W, NODE_LAYOUT_H } from './data.js?v=v7';
+
 const DRAG_THRESHOLD = 5;
 const SNAP_THRESHOLD = 10;
 const MIN_SCALE = 0.2;
@@ -146,6 +148,8 @@ export class CanvasController {
       this.els.world.style.transform = "translate3d(" + vp.x.toFixed(1) + "px," + vp.y.toFixed(1) + "px,0) scale(" + vp.scale.toFixed(4) + ")";
     }
     if (this.els.zoomHud) this.els.zoomHud.textContent = Math.round(vp.scale * 100) + "%";
+    const tier = vp.scale >= 0.85 ? "detail" : (vp.scale >= 0.5 ? "overview" : "map");
+    if (this.els.stage && this.els.stage.dataset.zoomTier !== tier) this.els.stage.dataset.zoomTier = tier;
   }
 
   hideGuides() {
@@ -224,8 +228,8 @@ export class CanvasController {
     for (const n of nodes) {
       minX = Math.min(minX, n.x);
       minY = Math.min(minY, n.y);
-      maxX = Math.max(maxX, n.x + (n.w || 220));
-      maxY = Math.max(maxY, n.y + (n.h || 112));
+      maxX = Math.max(maxX, n.x + (n.w || NODE_LAYOUT_W));
+      maxY = Math.max(maxY, n.y + (n.h || NODE_LAYOUT_H));
     }
     const rect = this.els.stage.getBoundingClientRect();
     const pad = 72;
@@ -256,8 +260,8 @@ export class CanvasController {
   computeSnap(movingIds, primaryId, rawX, rawY) {
     const b = this.engine.getBoard();
     const me = b.nodes[primaryId];
-    const mw = me.w || 220;
-    const mh = me.h || 112;
+    const mw = me.w || NODE_LAYOUT_W;
+    const mh = me.h || NODE_LAYOUT_H;
     let snapX = rawX;
     let snapY = rawY;
     let guideX = null;
@@ -266,8 +270,8 @@ export class CanvasController {
     let bestDy = SNAP_THRESHOLD;
     for (const o of this.engine.getLiveNodes(b)) {
       if (movingIds.has(o.id)) continue;
-      const ow = o.w || 220;
-      const oh = o.h || 112;
+      const ow = o.w || NODE_LAYOUT_W;
+      const oh = o.h || NODE_LAYOUT_H;
       const xPairs = [
         [rawX, o.x, o.x],
         [rawX + mw / 2, o.x + ow / 2, o.x + ow / 2],
@@ -612,8 +616,8 @@ export class CanvasController {
         const z = this.screenToWorld(rect.left + Math.max(mq.x0, mq.x1), rect.top + Math.max(mq.y0, mq.y1));
         this.engine.ui.selectedNodeIds.clear();
         for (const n of this.engine.getLiveNodes()) {
-          const cx = n.x + (n.w || 220) / 2;
-          const cy = n.y + (n.h || 112) / 2;
+          const cx = n.x + (n.w || NODE_LAYOUT_W) / 2;
+          const cy = n.y + (n.h || NODE_LAYOUT_H) / 2;
           if (cx >= a.x && cx <= z.x && cy >= a.y && cy <= z.y) this.engine.ui.selectedNodeIds.add(n.id);
         }
         this.blockClickUntil = Date.now() + 280;
@@ -634,6 +638,28 @@ export class CanvasController {
 
     st.addEventListener("pointerup", endPointer);
     st.addEventListener("pointercancel", (e) => {
+      this.pointers.delete(e.pointerId);
+      if (this.drag && this.drag.pointerId === e.pointerId) {
+        const d = this.drag;
+        this.drag = null;
+        this.flushLiveMove();
+        st.classList.remove("dragging");
+        this.hideGuides();
+        const b = this.engine.getBoard();
+        if (d.moved && b) {
+          for (const [nid, s] of Object.entries(d.starts)) {
+            if (b.nodes[nid]) { b.nodes[nid].x = s.x; b.nodes[nid].y = s.y; }
+          }
+        }
+        if (d.historyPushed && this.engine.undoStack && this.engine.undoStack.length) this.engine.undoStack.pop();
+        if (this.hooks.onLiveMove) this.hooks.onLiveMove();
+        return;
+      }
+      if (this.marquee && this.marquee.pointerId === e.pointerId) {
+        this.marquee = null;
+        this.els.marquee.classList.add("hidden");
+        return;
+      }
       if (this.frameResize && this.frameResize.pointerId === e.pointerId) {
         const fr = this.frameResize;
         this.frameResize = null;
@@ -643,7 +669,7 @@ export class CanvasController {
         const f = b && b.frames[fr.frameId];
         if (f && fr.moved) { f.x = fr.fx; f.y = fr.fy; f.w = fr.fw; f.h = fr.fh; }
         if (fr.historyPushed && this.engine.undoStack && this.engine.undoStack.length) this.engine.undoStack.pop();
-        this.scheduleRender();
+        if (this.hooks.onLiveMove) this.hooks.onLiveMove();
         return;
       }
       if (this.frameDrag && this.frameDrag.pointerId === e.pointerId) {
@@ -659,7 +685,7 @@ export class CanvasController {
           }
         }
         if (fd.historyPushed && this.engine.undoStack && this.engine.undoStack.length) this.engine.undoStack.pop();
-        this.scheduleRender();
+        if (this.hooks.onLiveMove) this.hooks.onLiveMove();
         return;
       }
       endPointer(e);

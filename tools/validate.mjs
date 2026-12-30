@@ -110,6 +110,23 @@ if (!viewSrc.includes("edgeLabelsLayer") || !viewSrc.includes("lg.dataset.color"
   errors.push("v6 guard failed: missing edgeLabelsLayer wiring, color inherit, pointerdown guard, or estimateEdgeLabelWidth");
 }
 
+if (/invert\s*\(/i.test(cssClean)) errors.push("Forbidden invert() filter in css/app.css");
+if (!dataSrcChk.includes("splitTitleBadge") || !dataSrcChk.includes("auditBoardClearance")) {
+  errors.push("v7 guard failed: js/data.js missing splitTitleBadge or auditBoardClearance");
+}
+if (!canvasSrcChk.includes("zoomTier") || !canvasSrcChk.includes("this.drag && this.drag.pointerId === e.pointerId")) {
+  errors.push("v7 guard failed: js/canvas.js missing zoomTier or symmetric pointercancel drag rollback");
+}
+if (!html.includes('id="sceneSwitch"') || !html.includes('id="healthBar"')) {
+  errors.push("v7 guard failed: index.html missing sceneSwitch or healthBar");
+}
+if (!viewSrc.includes("splitTitleBadge") || !viewSrc.includes("stack-acc-toggle")) {
+  errors.push("v7 guard failed: js/view.js missing splitTitleBadge or accordion toggle");
+}
+if (!appSrcChk.includes("searchAllBoards") || !appSrcChk.includes("applySceneMode")) {
+  errors.push("v7 guard failed: js/app.js missing all-board search or applySceneMode");
+}
+
 if (errors.length) {
   console.error("VALIDATE FAILED (" + errors.length + "):");
   for (const err of errors) console.error("  [FAIL] " + err);

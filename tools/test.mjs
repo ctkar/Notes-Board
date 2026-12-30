@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createInitialState, mergeAllBoards, sanitizeCloudUrl, stripBinaryForCloud, validateBackupPayload, NODE_LAYOUT_W, NODE_LAYOUT_H, estimateEdgeLabelWidth } from '../js/data.js';
+import { createInitialState, mergeAllBoards, sanitizeCloudUrl, stripBinaryForCloud, validateBackupPayload, NODE_LAYOUT_W, NODE_LAYOUT_H, estimateEdgeLabelWidth, splitTitleBadge, auditBoardClearance } from '../js/data.js';
 import { NotesEngine, MAX_HISTORY } from '../js/engine.js';
 import { compileBoardMarkdown } from '../js/export.js';
 
@@ -300,6 +300,54 @@ test('14. v6 edge label clearance & vertical stagger on import & autoLayout', ()
   }
   assert.equal(eng.undo(), true);
   assert.equal(eng.getBoard().nodes[b1.id].x, prevX);
+});
+
+test('15. v7 AABB zero-overlap (horizontal+vertical+stack), pin preservation, title badge & all-board search', () => {
+  const b1 = splitTitleBadge('Note 1A：PTCG-Arena 架構');
+  assert.equal(b1.badge, '1A');
+  assert.equal(b1.cleanTitle, 'PTCG-Arena 架構');
+  const b2 = splitTitleBadge('普通無編號標題');
+  assert.equal(b2.badge, '');
+  assert.equal(b2.cleanTitle, '普通無編號標題');
+
+  const eng = new NotesEngine(createInitialState(1000));
+  eng.setActiveBoard('MATH');
+  const gridJson = JSON.stringify({
+    format: 'notes-board-import/v1', mode: 'flow',
+    frames: [{ key: 'f4', title: 'PTCG 憲法', color: 'slate', x: 0, y: 0, w: 720, h: 360 }],
+    nodes: [
+      { key: 'n1a', title: 'Note 1A：PTCG-Arena 架構', frameKey: 'f4', x: 20, y: 40, items: [{ type: 'text', name: '1', text: '{{key}}' }, { type: 'text', name: '2', text: 'b' }, { type: 'text', name: '3', text: 'c' }] },
+      { key: 'n1b', title: 'Note 1B：四層模組拆分', frameKey: 'f4', x: 310, y: 40, items: [{ type: 'text', name: '1', text: 'a' }, { type: 'text', name: '2', text: 'b' }] },
+      { key: 'n1c', title: 'Note 1C：紅線維護閉環', frameKey: 'f4', x: 600, y: 40, items: [{ type: 'text', name: '1', text: 'a' }, { type: 'text', name: '2', text: 'b' }] },
+      { key: 'n2a', title: 'Note 2A：閱讀障礙規約', frameKey: 'f4', x: 20, y: 210, items: [{ type: 'text', name: '1', text: 'a' }, { type: 'text', name: '2', text: 'b' }] },
+      { key: 'n2b', title: 'Note 2B：雙核思維總律', frameKey: 'f4', x: 310, y: 210, items: [{ type: 'text', name: '1', text: 'a' }, { type: 'text', name: '2', text: 'b' }] },
+      { key: 'n2c', title: 'Note 2C：跨專案通用憲法', frameKey: 'f4', x: 600, y: 210, items: [{ type: 'text', name: '1', text: 'a' }, { type: 'text', name: '2', text: 'b' }] }
+    ],
+    edges: [
+      { from: 'n1a', to: 'n1b', label: '拆解四層模組架構' },
+      { from: 'n1b', to: 'n1c', label: '鎖死紅線與維護閉環' },
+      { from: 'n1a', to: 'n2a', label: '套用四步公式實戰' },
+      { from: 'n2a', to: 'n2b', label: '配對核心思維與分段鎖' },
+      { from: 'n2b', to: 'n2c', label: '輸出黃金四步公式' }
+    ]
+  });
+  const imp = eng.importGeminiPayload(gridJson, { anchorX: 0, anchorY: 0 });
+  assert.equal(imp.health.overlapCount, 0, "import AABB overlap: " + JSON.stringify(imp.health));
+  assert.equal(imp.health.unmaskedCount, 5);
+  const auditAfterImport = auditBoardClearance(eng.getBoard());
+  assert.equal(auditAfterImport.overlapCount, 0);
+
+  const pinNode = eng.getLiveNodes()[0];
+  eng.updateNode(pinNode.id, { pinned: true, x: 55, y: 77 });
+  const layRes = eng.autoLayoutEdgesOnly();
+  assert.equal(layRes.ok, true);
+  assert.equal(eng.getBoard().nodes[pinNode.id].x, 55, "pinned node x must not move");
+  assert.equal(eng.getBoard().nodes[pinNode.id].y, 77, "pinned node y must not move");
+
+  const hits = eng.searchNodesAllBoards('文言文');
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].boardId, 'CHIN');
+  assert.equal(eng.state.activeBoardId, 'MATH');
 });
 
 console.log('ALL ' + passed + ' TESTS PASSED.');

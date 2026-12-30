@@ -4,6 +4,8 @@ export const SEMANTIC_COLORS = ['slate', 'blue', 'purple', 'rose', 'amber', 'sag
 export const EDGE_STYLES = ['curve', 'straight', 'elbow'];
 export const EDGE_DASHES = ['solid', 'dashed'];
 export const EDGE_ARROWS = ['end', 'both', 'none'];
+export const NODE_LAYOUT_W = 224;
+export const NODE_LAYOUT_H = 148;
 
 export function sanitizeColor(val, fallback = 'slate') {
   const s = String(val || '').trim().toLowerCase();
@@ -53,7 +55,7 @@ export function createInitialState(now = Date.now()) {
     boards[sub] = createEmptyBoard(sub, sub, now);
   }
   const n1 = {
-    id: 'n_demo_1', title: '文言文核心實詞', x: 80, y: 120, w: 220, h: 112,
+    id: 'n_demo_1', title: '文言文核心實詞', x: 80, y: 120, w: NODE_LAYOUT_W, h: NODE_LAYOUT_H,
     mastery: 'yellow', frameId: null, updatedAt: now, deletedAt: 0,
     items: [{
       id: 'it_demo_1', type: 'text', name: '實詞筆記',
@@ -62,7 +64,7 @@ export function createInitialState(now = Date.now()) {
     }]
   };
   const n2 = {
-    id: 'n_demo_2', title: '課堂重點疊檔', x: 380, y: 70, w: 220, h: 118,
+    id: 'n_demo_2', title: '課堂重點疊檔', x: 480, y: 70, w: NODE_LAYOUT_W, h: NODE_LAYOUT_H,
     mastery: 'red', frameId: null, updatedAt: now, deletedAt: 0,
     items: [
       {
@@ -183,7 +185,11 @@ export function validateBackupPayload(raw) {
     };
     const cb = stripBinaryForCloud(clean.boards[bid]);
     for (const n of Object.values(cb.nodes)) {
-      if (n && typeof n === 'object') n.color = sanitizeColor(n.color, '');
+      if (n && typeof n === 'object') {
+        n.color = sanitizeColor(n.color, '');
+        n.pinned = Boolean(n.pinned);
+        n.w = NODE_LAYOUT_W;
+      }
     }
     for (const e of Object.values(cb.edges)) {
       if (e && typeof e === 'object') {
@@ -287,9 +293,10 @@ export function parseImportPayload(rawInput) {
       title: String(n.title || items[0].name || '新筆記').trim().slice(0, 48) || '新筆記',
       mastery,
       color,
+      pinned: Boolean(n.pinned),
       frameKey: frameKeys.has(fk) ? fk : null,
-      x: Number.isFinite(Number(n.x)) ? Math.round(Number(n.x)) : (i % 3) * 290,
-      y: Number.isFinite(Number(n.y)) ? Math.round(Number(n.y)) : Math.floor(i / 3) * 185,
+      x: Number.isFinite(Number(n.x)) ? Math.round(Number(n.x)) : (i % 3) * 400,
+      y: Number.isFinite(Number(n.y)) ? Math.round(Number(n.y)) : Math.floor(i / 3) * 232,
       items
     });
   }
@@ -306,7 +313,7 @@ export function parseImportPayload(rawInput) {
       edges.push({
         from,
         to,
-        label: String(e.label || '').trim().slice(0, 20),
+        label: String(e.label || '').trim().slice(0, 24),
         style: ep.style,
         dash: ep.dash,
         arrow: ep.arrow,
@@ -318,19 +325,116 @@ export function parseImportPayload(rawInput) {
   return { mode, boardName, frames, nodes, edges };
 }
 
-export const NODE_LAYOUT_W = 224;
-export const NODE_LAYOUT_H = 140;
-
 export function estimateEdgeLabelWidth(str) {
   const s = String(str || '').trim();
   if (!s) return 24;
   let units = 0;
-  for (const ch of s) units += ch.charCodeAt(0) > 127 ? 12.6 : 7.4;
-  return Math.max(36, Math.ceil(units + 22));
+  for (const ch of s) units += ch.charCodeAt(0) > 127 ? 13.4 : 8.0;
+  return Math.max(40, Math.ceil(units + 26));
 }
 
 export function edgeLabelGap(label) {
   const s = String(label || '').trim();
-  if (!s) return 104;
-  return Math.max(156, estimateEdgeLabelWidth(s) + 52);
+  if (!s) return 112;
+  return Math.max(168, estimateEdgeLabelWidth(s) + 56);
+}
+
+export function splitTitleBadge(rawTitle) {
+  const s = String(rawTitle || '').trim();
+  if (!s) return { badge: '', cleanTitle: '' };
+  const m = s.match(/^(?:Note\s+|Step\s+|Ch\.?\s*|Part\s+)?([A-Za-z]?\d+[A-Za-z]?|Note\s+[A-Za-z0-9.\-]+)\s*[：:\-—]\s*(.+)$/i);
+  if (m && m[2] && m[2].trim()) {
+    const b = m[1].replace(/^Note\s+/i, '').trim().slice(0, 10);
+    return { badge: b, cleanTitle: m[2].trim() };
+  }
+  return { badge: '', cleanTitle: s };
+}
+
+export function computeEdgeMidpoint(a, z, style = "curve") {
+  const aw = NODE_LAYOUT_W;
+  const ah = Math.max(NODE_LAYOUT_H, Number(a.h) || NODE_LAYOUT_H);
+  const zw = NODE_LAYOUT_W;
+  const zh = Math.max(NODE_LAYOUT_H, Number(z.h) || NODE_LAYOUT_H);
+  const acx = a.x + aw / 2;
+  const acy = a.y + ah / 2;
+  const zcx = z.x + zw / 2;
+  const zcy = z.y + zh / 2;
+  const dx = zcx - acx;
+  const dy = zcy - acy;
+  let x1, y1, x2, y2, dir;
+  if (Math.abs(dx) >= Math.abs(dy) * 0.85) {
+    dir = "h";
+    if (dx >= 0) { x1 = a.x + aw; y1 = acy; x2 = z.x; y2 = zcy; }
+    else { x1 = a.x; y1 = acy; x2 = z.x + zw; y2 = zcy; }
+  } else {
+    dir = "v";
+    if (dy >= 0) { x1 = acx; y1 = a.y + ah; x2 = zcx; y2 = z.y; }
+    else { x1 = acx; y1 = a.y; x2 = zcx; y2 = z.y + zh; }
+  }
+  return { mx: (x1 + x2) / 2, my: (y1 + y2) / 2, dir };
+}
+
+export function auditBoardClearance(board) {
+  if (!board) return { overlapCount: 0, nodeLabelOverlaps: 0, labelCollisions: 0, unmaskedCount: 0, totalNodes: 0, totalEdges: 0 };
+  const nodes = Object.values(board.nodes || {}).filter((n) => n && !n.deletedAt);
+  const edges = Object.values(board.edges || {}).filter((e) => e && !e.deletedAt && board.nodes[e.from] && !board.nodes[e.from].deletedAt && board.nodes[e.to] && !board.nodes[e.to].deletedAt);
+  const nodeBoxes = nodes.map((n) => {
+    const multi = (n.items || []).length >= 2;
+    const h = Math.max(NODE_LAYOUT_H, Number(n.h) || NODE_LAYOUT_H);
+    return {
+      id: n.id,
+      x1: n.x - 2,
+      y1: n.y - (multi ? 10 : 0) - 2,
+      x2: n.x + NODE_LAYOUT_W + (multi ? 10 : 0) + 2,
+      y2: n.y + h + 2
+    };
+  });
+  let unmaskedCount = 0;
+  for (const n of nodes) {
+    const hasMask = (n.items || []).some((it) => /\{\{[^}]+\}\}/.test(String(it.text || "")) || (Array.isArray(it.masks) && it.masks.length > 0));
+    if (!hasMask) unmaskedCount++;
+  }
+  const pending = [];
+  for (const e of edges) {
+    const lbl = String(e.label || "").trim();
+    if (!lbl) continue;
+    const a = board.nodes[e.from];
+    const z = board.nodes[e.to];
+    const mid = computeEdgeMidpoint(a, z, e.style);
+    pending.push({ id: e.id, mx: mid.mx, my: mid.my, w: estimateEdgeLabelWidth(lbl) });
+  }
+  pending.sort((a, z) => a.mx - z.mx || a.my - z.my);
+  const placed = [];
+  let labelCollisions = 0;
+  let nodeLabelOverlaps = 0;
+  const yOffsets = [0, 28, -28, 56, -56, 84, -84, 112, -112];
+  for (const item of pending) {
+    let cy = item.my;
+    let foundFree = false;
+    for (const dy of yOffsets) {
+      const candY = item.my + dy;
+      const hitLbl = placed.some((p) => Math.abs(item.mx - p.mx) < (item.w + p.w) / 2 + 6 && Math.abs(candY - p.cy) < 26);
+      if (!hitLbl) { cy = candY; foundFree = true; break; }
+    }
+    if (!foundFree) labelCollisions++;
+    placed.push({ mx: item.mx, cy, w: item.w });
+    const lx1 = item.mx - item.w / 2;
+    const lx2 = item.mx + item.w / 2;
+    const ly1 = cy - 12;
+    const ly2 = cy + 12;
+    for (const nb of nodeBoxes) {
+      if (lx2 > nb.x1 && lx1 < nb.x2 && ly2 > nb.y1 && ly1 < nb.y2) {
+        nodeLabelOverlaps++;
+        break;
+      }
+    }
+  }
+  return {
+    overlapCount: nodeLabelOverlaps + labelCollisions,
+    nodeLabelOverlaps,
+    labelCollisions,
+    unmaskedCount,
+    totalNodes: nodes.length,
+    totalEdges: edges.length
+  };
 }

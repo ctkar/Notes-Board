@@ -1,5 +1,5 @@
-import { getBlob } from './idb.js?v=v6';
-import { SEMANTIC_COLORS, sanitizeCloudUrl, sanitizeEdgeProps, estimateEdgeLabelWidth } from './data.js?v=v6';
+import { getBlob } from './idb.js?v=v7';
+import { SEMANTIC_COLORS, NODE_LAYOUT_W, NODE_LAYOUT_H, sanitizeCloudUrl, sanitizeEdgeProps, estimateEdgeLabelWidth, splitTitleBadge } from './data.js?v=v7';
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -10,7 +10,7 @@ const ICON_PATHS = {
   magnet: [["path", { d: "m6 15-4-4 6.75-6.77a7.79 7.79 0 0 1 11 11L13 22l-4-4 6.39-6.36a2.14 2.14 0 0 0-3-3L6 15" }]],
   box: [["rect", { x: 3, y: 3, width: 18, height: 18, rx: 2, "stroke-dasharray": "4 3" }]],
   filter: [["polygon", { points: "22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" }]],
-  eyeOff: [["path", { d: "M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" }], ["line", { x1: 1, y1: 1, x2: 23, y2: 23 }]],
+  eyeOff: [["path", { d: "M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" }], ["path", { d: "M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" }], ["path", { d: "M14.12 14.12a3 3 0 1 1-4.24-4.24" }], ["line", { x1: 1, y1: 1, x2: 23, y2: 23 }]],
   tablet: [["rect", { x: 4, y: 2, width: 16, height: 20, rx: 2 }], ["line", { x1: 12, y1: 18, x2: 12.01, y2: 18 }]],
   desktop: [["rect", { x: 2, y: 3, width: 20, height: 14, rx: 2 }], ["line", { x1: 8, y1: 21, x2: 16, y2: 21 }], ["line", { x1: 12, y1: 17, x2: 12, y2: 21 }]],
   sun: [["circle", { cx: 12, cy: 12, r: 4 }], ["path", { d: "M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2" }]],
@@ -32,7 +32,12 @@ const ICON_PATHS = {
   unlock: [["rect", { x: 4, y: 11, width: 16, height: 10, rx: 2 }], ["path", { d: "M8 11V7a4 4 0 0 1 7.7-1.5" }]],
   edit: [["path", { d: "M12 20h9" }], ["path", { d: "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" }]],
   more: [["circle", { cx: 12, cy: 5, r: 1.5 }], ["circle", { cx: 12, cy: 12, r: 1.5 }], ["circle", { cx: 12, cy: 19, r: 1.5 }]],
-  import: [["path", { d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" }], ["polyline", { points: "14 2 14 8 20 8" }], ["path", { d: "M12 12v6M9 15l3 3 3-3" }]]
+  import: [["path", { d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" }], ["polyline", { points: "14 2 14 8 20 8" }], ["path", { d: "M12 12v6M9 15l3 3 3-3" }]],
+  pin: [["path", { d: "M12 17v5" }], ["path", { d: "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 1 1 0 0 0 0-2H8a1 1 0 0 0 0 2 1 1 0 0 1 1 1z" }]],
+  chevronDown: [["polyline", { points: "6 9 12 15 18 9" }]],
+  chevronRight: [["polyline", { points: "9 18 15 12 9 6" }]],
+  sliders: [["line", { x1: 4, y1: 6, x2: 20, y2: 6 }], ["line", { x1: 4, y1: 12, x2: 20, y2: 12 }], ["line", { x1: 4, y1: 18, x2: 20, y2: 18 }], ["circle", { cx: 8, cy: 6, r: 2 }], ["circle", { cx: 16, cy: 12, r: 2 }], ["circle", { cx: 10, cy: 18, r: 2 }]],
+  ai: [["path", { d: "M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z" }]]
 };
 
 export function makeIcon(name, size = 17) {
@@ -64,12 +69,29 @@ export function setBtnContent(btn, iconName, label) {
   }
 }
 
+export function setPopoverRow(btn, iconName, label, valText, isActive = false) {
+  btn.replaceChildren();
+  const left = document.createElement("span");
+  left.className = "popover-item-l";
+  if (iconName) left.appendChild(makeIcon(iconName, 16));
+  const lbl = document.createElement("span");
+  lbl.textContent = label;
+  left.appendChild(lbl);
+  btn.appendChild(left);
+  if (valText) {
+    const val = document.createElement("span");
+    val.className = "popover-val";
+    val.textContent = valText;
+    btn.appendChild(val);
+  }
+  btn.classList.toggle("active", Boolean(isActive));
+}
+
 const COLOR_LABELS = { slate: '岩灰', blue: '靛藍', purple: '煙紫', rose: '莓紅', amber: '琥珀', sage: '苔綠' };
-const NODE_SUB_LABELS = { text: 'NOTE', photo: 'PHOTO', pdf: 'PDF', word: 'DOC' };
 
 function computeEdgeGeometry(a, z, style) {
-  const aw = a.w || 224, ah = a.h || 112;
-  const zw = z.w || 224, zh = z.h || 112;
+  const aw = NODE_LAYOUT_W, ah = Math.max(NODE_LAYOUT_H, Number(a.h) || NODE_LAYOUT_H);
+  const zw = NODE_LAYOUT_W, zh = Math.max(NODE_LAYOUT_H, Number(z.h) || NODE_LAYOUT_H);
   const acx = a.x + aw / 2, acy = a.y + ah / 2;
   const zcx = z.x + zw / 2, zcy = z.y + zh / 2;
   const dx = zcx - acx, dy = zcy - acy;
@@ -137,12 +159,6 @@ function arrowPathD(x, y, angle, size = 9) {
          " L " + (x + Math.cos(a2) * size).toFixed(1) + " " + (y + Math.sin(a2) * size).toFixed(1);
 }
 
-function estimateLabelWidth(str) {
-  let w = 0;
-  for (const ch of str) w += ch.charCodeAt(0) > 127 ? 12.2 : 7.4;
-  return Math.max(28, Math.ceil(w + 18));
-}
-
 export class WhiteboardView {
   constructor(engine, els, handlers) {
     this.engine = engine;
@@ -150,6 +166,12 @@ export class WhiteboardView {
     this.handlers = handlers;
     this.blobUrlCache = new Map();
     this.drawMaskItemId = null;
+    this.expandedItemIds = new Set();
+    this.lastDrawerNodeId = null;
+  }
+
+  expandItem(itemId) {
+    if (itemId) this.expandedItemIds.add(itemId);
   }
 
   async resolveMediaUrl(item) {
@@ -325,40 +347,49 @@ export class WhiteboardView {
         card = document.createElement("article");
         card.className = "node-card";
         card.dataset.id = n.id;
-        const head = document.createElement("div");
-        head.className = "node-head";
+        const metaTop = document.createElement("div");
+        metaTop.className = "node-meta-top";
         const ico = document.createElement("span");
         ico.className = "node-type-ico";
-        const wrap = document.createElement("div");
-        wrap.className = "node-title-wrap";
-        const ttl = document.createElement("span");
-        ttl.className = "node-title";
-        const sub = document.createElement("span");
-        sub.className = "node-sub";
-        wrap.append(ttl, sub);
+        const badge = document.createElement("span");
+        badge.className = "title-badge hidden";
+        const pinIco = document.createElement("span");
+        pinIco.className = "node-pin-ico hidden";
+        pinIco.title = "已固定位置";
+        pinIco.appendChild(makeIcon("pin", 13));
+        const spacer = document.createElement("span");
+        spacer.className = "node-meta-spacer";
         const plus = document.createElement("button");
         plus.type = "button";
         plus.className = "node-plus-btn";
         plus.dataset.action = "stack-add";
         plus.setAttribute("aria-label", "疊加檔案到此節點");
-        plus.appendChild(makeIcon("plus", 15));
+        plus.appendChild(makeIcon("plus", 14));
         plus.addEventListener("click", (e) => { e.stopPropagation(); this.handlers.onStackAdd(n.id); });
-        head.append(ico, wrap, plus);
+        metaTop.append(ico, badge, pinIco, spacer, plus);
+        const ttl = document.createElement("div");
+        ttl.className = "node-title";
         const prev = document.createElement("div");
         prev.className = "node-preview";
         const foot = document.createElement("div");
         foot.className = "node-foot";
-        const metaL = document.createElement("span");
-        metaL.className = "node-meta-l";
+        const mPill = document.createElement("span");
+        mPill.className = "mastery-pill";
+        const mDot = document.createElement("span");
+        mDot.className = "mastery-dot";
+        const mTxt = document.createElement("span");
+        mTxt.className = "mastery-txt";
+        mPill.append(mDot, mTxt);
         const pill = document.createElement("span");
         pill.className = "stack-pill";
-        foot.append(metaL, pill);
-        card.append(head, prev, foot);
+        foot.append(mPill, pill);
+        card.append(metaTop, ttl, prev, foot);
         layer.appendChild(card);
       }
 
       card.style.transform = "translate(" + n.x + "px," + n.y + "px)";
       card.dataset.mastery = n.mastery || "none";
+      card.dataset.pinned = n.pinned ? "true" : "false";
       if (n.color) card.dataset.color = n.color; else card.removeAttribute("data-color");
       const cnt = (n.items || []).length;
       card.dataset.stack = cnt >= 2 ? "multi" : "single";
@@ -371,10 +402,16 @@ export class WhiteboardView {
       const icoBox = card.querySelector(".node-type-ico");
       if (icoBox.dataset.ico !== first.type) {
         icoBox.dataset.ico = first.type;
-        icoBox.replaceChildren(makeIcon(first.type === "photo" ? "photo" : first.type === "pdf" ? "pdf" : "text", 15));
+        icoBox.replaceChildren(makeIcon(first.type === "photo" ? "photo" : first.type === "pdf" ? "pdf" : "text", 14));
       }
-      card.querySelector(".node-title").textContent = n.title;
-      card.querySelector(".node-sub").textContent = cnt >= 2 ? ("STACK / " + cnt) : (NODE_SUB_LABELS[first.type] || "NOTE");
+      const split = splitTitleBadge(n.title);
+      const badgeEl = card.querySelector(".title-badge");
+      badgeEl.textContent = split.badge;
+      badgeEl.classList.toggle("hidden", !split.badge);
+      card.querySelector(".node-pin-ico").classList.toggle("hidden", !n.pinned);
+      const shownTitle = split.cleanTitle || n.title;
+      const ttlEl = card.querySelector(".node-title");
+      if (ttlEl.textContent !== shownTitle) ttlEl.textContent = shownTitle;
 
       const prev = card.querySelector(".node-preview");
       const sx = n.x * vp.scale + vp.x;
@@ -401,9 +438,9 @@ export class WhiteboardView {
 
       const metaTxt = n.mastery === "red" ? "未熟" : n.mastery === "yellow" ? "溫習中" : n.mastery === "green" ? "已熟" : "";
       const foot = card.querySelector(".node-foot");
-      card.querySelector(".node-meta-l").textContent = metaTxt;
+      card.querySelector(".mastery-txt").textContent = metaTxt;
       const pill = card.querySelector(".stack-pill");
-      pill.textContent = cnt >= 2 ? cnt + " 份疊檔" : "";
+      pill.textContent = cnt >= 2 ? "×" + cnt : "";
       pill.classList.toggle("hidden", cnt < 2);
       foot.classList.toggle("hidden", !metaTxt && cnt < 2);
     }
@@ -454,7 +491,7 @@ export class WhiteboardView {
         lg.dataset.id = e.id;
         const rect = document.createElementNS(SVG_NS, "rect");
         rect.setAttribute("class", "edge-label-bg");
-        rect.setAttribute("rx", "11");
+        rect.setAttribute("rx", "12");
         const txt = document.createElementNS(SVG_NS, "text");
         txt.setAttribute("class", "edge-label-txt");
         lg.append(rect, txt);
@@ -464,10 +501,12 @@ export class WhiteboardView {
 
       const ep = sanitizeEdgeProps(e);
       const geo = computeEdgeGeometry(a, z, ep.style);
-      const dimmed = Boolean(focusSet && (!focusSet.has(e.from) || !focusSet.has(e.to)));
+      const isFocusedEdge = Boolean(focusSet && focusSet.has(e.from) && focusSet.has(e.to));
+      const dimmed = Boolean(focusSet && !isFocusedEdge);
       g.dataset.color = ep.color;
       lg.dataset.color = ep.color;
       lg.classList.toggle("dimmed", dimmed);
+      lg.classList.toggle("is-focused", isFocusedEdge);
 
       g.querySelector(".edge-hit").setAttribute("d", geo.d);
       const lineEl = g.querySelector(".edge-line");
@@ -498,20 +537,20 @@ export class WhiteboardView {
 
     pendingLabels.sort((a, z) => (z.hasLabel ? 1 : 0) - (a.hasLabel ? 1 : 0) || a.mx - z.mx || a.my - z.my);
     const placed = [];
-    const yOffsets = [0, 26, -26, 52, -52, 78, -78, 104, -104];
+    const yOffsets = [0, 28, -28, 56, -56, 84, -84, 112, -112];
     for (const item of pendingLabels) {
       let cy = item.my;
       for (const dy of yOffsets) {
         const candY = item.my + dy;
-        const hit = placed.some((p) => Math.abs(item.mx - p.mx) < (item.w + p.w) / 2 + 6 && Math.abs(candY - p.cy) < 25);
+        const hit = placed.some((p) => Math.abs(item.mx - p.mx) < (item.w + p.w) / 2 + 6 && Math.abs(candY - p.cy) < 26);
         if (!hit) { cy = candY; break; }
       }
       placed.push({ mx: item.mx, cy, w: item.w });
       const rect = item.lg.querySelector(".edge-label-bg");
       rect.setAttribute("x", String((item.mx - item.w / 2).toFixed(1)));
-      rect.setAttribute("y", String((cy - 11).toFixed(1)));
+      rect.setAttribute("y", String((cy - 12).toFixed(1)));
       rect.setAttribute("width", String(item.w));
-      rect.setAttribute("height", "22");
+      rect.setAttribute("height", "24");
       rect.dataset.color = item.color;
       rect.classList.toggle("is-badge", item.hasLabel);
       const txt = item.lg.querySelector(".edge-label-txt");
@@ -530,8 +569,8 @@ export class WhiteboardView {
     const canvas = this.els.minimapCanvas;
     if (!canvas) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    const cssW = canvas.clientWidth || 156;
-    const cssH = canvas.clientHeight || 104;
+    const cssW = canvas.clientWidth || 162;
+    const cssH = canvas.clientHeight || 108;
     if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
       canvas.width = Math.round(cssW * dpr);
       canvas.height = Math.round(cssH * dpr);
@@ -544,14 +583,14 @@ export class WhiteboardView {
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const n of nodes) {
       minX = Math.min(minX, n.x); minY = Math.min(minY, n.y);
-      maxX = Math.max(maxX, n.x + (n.w || 220)); maxY = Math.max(maxY, n.y + (n.h || 112));
+      maxX = Math.max(maxX, n.x + (n.w || NODE_LAYOUT_W)); maxY = Math.max(maxY, n.y + (n.h || NODE_LAYOUT_H));
     }
     minX -= 120; minY -= 120; maxX += 120; maxY += 120;
     const scale = Math.min(cssW / Math.max(1, maxX - minX), cssH / Math.max(1, maxY - minY));
     this.minimapBounds = { minX, minY, scale };
     for (const n of nodes) {
       ctx.fillStyle = n.mastery === "red" ? "#d64545" : n.mastery === "yellow" ? "#c9971c" : n.mastery === "green" ? "#2d935c" : "#6c7a76";
-      ctx.fillRect((n.x - minX) * scale, (n.y - minY) * scale, Math.max(5, (n.w || 220) * scale), Math.max(4, (n.h || 112) * scale));
+      ctx.fillRect((n.x - minX) * scale, (n.y - minY) * scale, Math.max(5, (n.w || NODE_LAYOUT_W) * scale), Math.max(4, (n.h || NODE_LAYOUT_H) * scale));
     }
     const vp = this.engine.getBoard().viewport || { x: 0, y: 0, scale: 1 };
     const st = this.els.stage.getBoundingClientRect();
@@ -560,10 +599,13 @@ export class WhiteboardView {
     const vw = (st.width / vp.scale) * scale;
     const vh = (st.height / vp.scale) * scale;
     const isDark = document.documentElement.dataset.theme === "dark";
-    ctx.fillStyle = isDark ? "rgba(91, 196, 158, 0.14)" : "rgba(47, 111, 94, 0.12)";
+    ctx.fillStyle = isDark ? "rgba(91, 196, 158, 0.16)" : "rgba(47, 111, 94, 0.14)";
     ctx.fillRect(vx, vy, vw, vh);
-    ctx.strokeStyle = isDark ? "#5bc49e" : "#2f6f5e";
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = isDark ? "rgba(18, 22, 28, 0.85)" : "rgba(255, 255, 255, 0.92)";
+    ctx.lineWidth = 4.2;
+    ctx.strokeRect(vx, vy, vw, vh);
+    ctx.strokeStyle = isDark ? "#6be0b6" : "#1f594a";
+    ctx.lineWidth = 2.4;
     ctx.strokeRect(vx, vy, vw, vh);
   }
 
@@ -573,9 +615,15 @@ export class WhiteboardView {
     const b = this.engine.getBoard();
     const node = nid && b && b.nodes[nid];
     if (!node || node.deletedAt) {
+      this.lastDrawerNodeId = null;
       drawer.classList.add("hidden");
       drawer.replaceChildren();
       return;
+    }
+    if (this.lastDrawerNodeId !== node.id) {
+      this.lastDrawerNodeId = node.id;
+      this.expandedItemIds.clear();
+      if (node.items && node.items[0]) this.expandedItemIds.add(node.items[0].id);
     }
     drawer.classList.remove("hidden");
     drawer.replaceChildren();
@@ -625,6 +673,12 @@ export class WhiteboardView {
       mb.addEventListener("click", () => this.engine.updateNode(node.id, { mastery: key }));
       ctrlRow.appendChild(mb);
     }
+    const pinBtn = document.createElement("button");
+    pinBtn.type = "button";
+    pinBtn.className = "chip-btn" + (node.pinned ? " active" : "");
+    pinBtn.title = "固定位置後，自動整理唔會搬走呢張卡";
+    setBtnContent(pinBtn, "pin", node.pinned ? "已固定" : "固定");
+    pinBtn.addEventListener("click", () => this.engine.updateNode(node.id, { pinned: !node.pinned }));
     const focusBtn = document.createElement("button");
     focusBtn.type = "button";
     focusBtn.className = "chip-btn" + (this.engine.ui.focusNodeId === node.id ? " active" : "");
@@ -644,7 +698,8 @@ export class WhiteboardView {
     delBtn.setAttribute("aria-label", "刪除節點");
     delBtn.appendChild(makeIcon("trash", 16));
     delBtn.addEventListener("click", () => this.engine.deleteNodes([node.id]));
-    ctrlRow.append(focusBtn, addStackBtn, delBtn);
+    ctrlRow.append(pinBtn, focusBtn, addStackBtn, delBtn);
+
     const colorRow = document.createElement("div");
     colorRow.className = "color-swatch-row";
     const clrBtn = document.createElement("button");
@@ -666,12 +721,33 @@ export class WhiteboardView {
 
     const body = document.createElement("div");
     body.className = "drawer-body";
+    const items = node.items || [];
+    const useAccordion = items.length >= 2;
 
-    for (const item of (node.items || [])) {
+    for (const item of items) {
+      const isExpanded = !useAccordion || this.drawMaskItemId === item.id || this.expandedItemIds.has(item.id);
       const sc = document.createElement("section");
-      sc.className = "stack-card";
+      sc.className = "stack-card" + (isExpanded ? "" : " collapsed");
       const sh = document.createElement("div");
       sh.className = "stack-card-head";
+      if (useAccordion) {
+        const accBtn = document.createElement("button");
+        accBtn.type = "button";
+        accBtn.className = "stack-acc-toggle";
+        accBtn.setAttribute("aria-expanded", isExpanded ? "true" : "false");
+        accBtn.setAttribute("aria-label", isExpanded ? "收合此份筆記" : "展開此份筆記");
+        accBtn.appendChild(makeIcon(isExpanded ? "chevronDown" : "chevronRight", 15));
+        accBtn.addEventListener("click", () => {
+          const openNow = !this.expandedItemIds.has(item.id);
+          if (openNow) this.expandedItemIds.add(item.id);
+          else this.expandedItemIds.delete(item.id);
+          sc.classList.toggle("collapsed", !openNow);
+          accBtn.setAttribute("aria-expanded", openNow ? "true" : "false");
+          accBtn.setAttribute("aria-label", openNow ? "收合此份筆記" : "展開此份筆記");
+          accBtn.replaceChildren(makeIcon(openNow ? "chevronDown" : "chevronRight", 15));
+        });
+        sh.appendChild(accBtn);
+      }
       sh.appendChild(makeIcon(item.type === "photo" ? "photo" : item.type === "pdf" ? "pdf" : "text", 15));
       const nameInp = document.createElement("input");
       nameInp.className = "stack-name-inp";
@@ -688,7 +764,7 @@ export class WhiteboardView {
         if (ev.key === "Enter" && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); nameInp.blur(); }
       });
       sh.appendChild(nameInp);
-      if (node.items.length > 1) {
+      if (items.length > 1) {
         const rm = document.createElement("button");
         rm.type = "button";
         rm.className = "frame-del-btn";
@@ -699,6 +775,9 @@ export class WhiteboardView {
       }
       sc.appendChild(sh);
 
+      const accBody = document.createElement("div");
+      accBody.className = "stack-acc-body";
+
       if (item.type === "photo") {
         const drawRow = document.createElement("div");
         drawRow.className = "drawer-row";
@@ -708,10 +787,11 @@ export class WhiteboardView {
         setBtnContent(drawBtn, "box", this.drawMaskItemId === item.id ? "拖拉畫遮罩中" : "畫圖片遮罩");
         drawBtn.addEventListener("click", () => {
           this.drawMaskItemId = this.drawMaskItemId === item.id ? null : item.id;
+          if (this.drawMaskItemId) this.expandedItemIds.add(item.id);
           this.renderDrawer();
         });
         drawRow.appendChild(drawBtn);
-        sc.appendChild(drawRow);
+        accBody.appendChild(drawRow);
 
         const wrap = document.createElement("div");
         wrap.className = "img-occlude-wrap";
@@ -759,7 +839,7 @@ export class WhiteboardView {
             if (rect.w >= 0.04 && rect.h >= 0.03) this.engine.addImageMask(node.id, item.id, rect);
           });
         }
-        sc.appendChild(wrap);
+        accBody.appendChild(wrap);
       } else if (item.type === "pdf" || item.type === "word") {
         const openBtn = document.createElement("button");
         openBtn.type = "button";
@@ -769,7 +849,7 @@ export class WhiteboardView {
           const u = await this.resolveMediaUrl(item);
           if (u && (/^blob:/i.test(u) || /^https:\/\//i.test(u))) window.open(u, "_blank", "noopener,noreferrer");
         });
-        sc.appendChild(openBtn);
+        accBody.appendChild(openBtn);
       }
 
       if (this.engine.ui.selfTestMask) {
@@ -788,15 +868,16 @@ export class WhiteboardView {
             cb.appendChild(document.createTextNode(p));
           }
         }
-        sc.appendChild(cb);
+        accBody.appendChild(cb);
       } else {
         const ta = document.createElement("textarea");
         ta.className = "note-textarea";
         ta.value = item.text || "";
         ta.placeholder = "輸入筆記（用 {{關鍵詞}} 建立自測遮罩）";
         ta.addEventListener("input", () => this.engine.updateItem(node.id, item.id, { text: ta.value }, false));
-        sc.appendChild(ta);
+        accBody.appendChild(ta);
       }
+      sc.appendChild(accBody);
       body.appendChild(sc);
     }
     drawer.append(head, body);

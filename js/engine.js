@@ -1,4 +1,4 @@
-import { cloneData, createEmptyBoard, createInitialState, mergeAllBoards, parseImportPayload, sanitizeColor, sanitizeEdgeProps, uid, validateBackupPayload, NODE_LAYOUT_W, NODE_LAYOUT_H, estimateEdgeLabelWidth, edgeLabelGap } from './data.js?v=v6';
+import { cloneData, createEmptyBoard, createInitialState, mergeAllBoards, parseImportPayload, sanitizeColor, sanitizeEdgeProps, uid, validateBackupPayload, NODE_LAYOUT_W, NODE_LAYOUT_H, estimateEdgeLabelWidth, edgeLabelGap, computeEdgeMidpoint, auditBoardClearance } from './data.js?v=v7';
 
 export const MAX_HISTORY = 20;
 
@@ -17,7 +17,9 @@ export class NotesEngine {
       unreadOnly: false,
       focusNodeId: null,
       selfTestMask: false,
-      searchQuery: ''
+      searchQuery: '',
+      sceneMode: 'build',
+      searchAllBoards: false
     };
   }
 
@@ -200,7 +202,8 @@ export class NotesEngine {
         x: Math.round(n.x + offX),
         y: Math.round(n.y + offY),
         w: NODE_LAYOUT_W,
-        h: n.items.length >= 2 ? 118 : 112,
+        h: NODE_LAYOUT_H,
+        pinned: Boolean(n.pinned),
         mastery: n.mastery,
         color: n.color,
         frameId: (n.frameKey && frameKeyMap.has(n.frameKey)) ? frameKeyMap.get(n.frameKey) : null,
@@ -240,7 +243,7 @@ export class NotesEngine {
       };
       edgeCount++;
     }
-    this.resolveImportClearance(targetBoard, [...nodeKeyMap.values()], [...frameKeyMap.values()]);
+    const health = this.resolveImportClearance(targetBoard, [...nodeKeyMap.values()], [...frameKeyMap.values()]);
     this.touchBoard(targetBoard);
     this.emit(parsed.mode === "board" ? "board" : "import");
     return {
@@ -250,7 +253,8 @@ export class NotesEngine {
       firstNodeId,
       frameCount: parsed.frames.length,
       nodeCount: parsed.nodes.length,
-      edgeCount
+      edgeCount,
+      health
     };
   }
 
@@ -277,10 +281,11 @@ export class NotesEngine {
       title: String(opts.title || firstItem.name || "新筆記").slice(0, 48),
       x: Number.isFinite(opts.x) ? opts.x : 120,
       y: Number.isFinite(opts.y) ? opts.y : 120,
-      w: Number.isFinite(opts.w) ? opts.w : 220,
-      h: Number.isFinite(opts.h) ? opts.h : 112,
+      w: Number.isFinite(opts.w) ? opts.w : NODE_LAYOUT_W,
+      h: Number.isFinite(opts.h) ? opts.h : NODE_LAYOUT_H,
       mastery: opts.mastery || "none",
       color: opts.color ? sanitizeColor(opts.color, "") : "",
+      pinned: Boolean(opts.pinned),
       frameId: opts.frameId || null,
       updatedAt: now,
       deletedAt: 0,
@@ -325,6 +330,7 @@ export class NotesEngine {
     if (Number.isFinite(patch.x)) n.x = patch.x;
     if (Number.isFinite(patch.y)) n.y = patch.y;
     if (patch.color !== undefined) n.color = sanitizeColor(patch.color, "");
+    if (patch.pinned !== undefined) n.pinned = Boolean(patch.pinned);
     if (patch.frameId !== undefined) n.frameId = patch.frameId;
     n.updatedAt = Date.now();
     this.touchBoard(b);
@@ -444,7 +450,7 @@ export class NotesEngine {
     const now = Date.now();
     const ep = sanitizeEdgeProps(opts);
     const edge = {
-      id: uid("e"), from, to, label: String(label || "").trim().slice(0, 20),
+      id: uid("e"), from, to, label: String(label || "").trim().slice(0, 24),
       style: ep.style, dash: ep.dash, arrow: ep.arrow, color: ep.color,
       updatedAt: now, deletedAt: 0
     };
@@ -459,7 +465,7 @@ export class NotesEngine {
     const e = b && b.edges[edgeId];
     if (!e || e.deletedAt) return false;
     if (recordHistory) this.pushHistory();
-    if (patch.label !== undefined) e.label = String(patch.label || "").trim().slice(0, 20);
+    if (patch.label !== undefined) e.label = String(patch.label || "").trim().slice(0, 24);
     const nextProps = sanitizeEdgeProps({
       style: patch.style !== undefined ? patch.style : e.style,
       dash: patch.dash !== undefined ? patch.dash : e.dash,
@@ -545,8 +551,8 @@ export class NotesEngine {
   }
 
   syncSingleNodeFrame(board, node) {
-    const cx = node.x + (node.w || 220) / 2;
-    const cy = node.y + (node.h || 112) / 2;
+    const cx = node.x + (node.w || NODE_LAYOUT_W) / 2;
+    const cy = node.y + (node.h || NODE_LAYOUT_H) / 2;
     let hit = null;
     for (const f of this.getLiveFrames(board)) {
       if (cx >= f.x && cx <= f.x + f.w && cy >= f.y && cy <= f.y + f.h) { hit = f.id; break; }
@@ -637,11 +643,12 @@ export class NotesEngine {
   resolveImportClearance(board, nodeIds, frameIds) {
     const nSet = new Set(nodeIds || []);
     const fSet = new Set(frameIds || []);
-    if (!nSet.size) return;
+    if (!nSet.size) return { expandedCount: 0, ...auditBoardClearance(board) };
     const impEdges = this.getLiveEdges(board).filter((e) => nSet.has(e.from) && nSet.has(e.to));
-    if (!impEdges.length) return;
+    if (!impEdges.length) return { expandedCount: 0, ...auditBoardClearance(board) };
     const now = Date.now();
     const movedIds = new Set();
+    let expandedCount = 0;
     const effH = (n) => Math.max(NODE_LAYOUT_H, Number(n.h) || NODE_LAYOUT_H);
     const getGroupNodes = (frameId) => {
       const list = [];
@@ -682,7 +689,7 @@ export class NotesEngine {
       const b2 = board.nodes[e2.to];
       return Math.min(a1.x, b1.x) - Math.min(a2.x, b2.x) || Math.min(a1.y, b1.y) - Math.min(a2.y, b2.y);
     });
-    for (let pass = 0; pass < 3; pass++) {
+    for (let pass = 0; pass < 4; pass++) {
       let changed = false;
       for (const e of sorted) {
         const na = board.nodes[e.from];
@@ -709,15 +716,30 @@ export class NotesEngine {
             } else {
               shiftSubtreeRight(R, dx);
             }
+            expandedCount++;
             changed = true;
           }
         } else {
           const T = na.y <= nb.y ? na : nb;
           const B = na.y <= nb.y ? nb : na;
           const vGap = B.y - (T.y + effH(T));
-          const needV = hasLabel ? 56 : 36;
+          const needV = hasLabel ? 84 : 44;
           if (vGap < needV) {
-            shiftColumnDown(B.frameId || null, B, Math.ceil(needV - vGap));
+            const dy = Math.ceil(needV - vGap);
+            if (T.frameId !== B.frameId && B.frameId && fSet.has(B.frameId) && board.frames[B.frameId]) {
+              const startFy = board.frames[B.frameId].y;
+              for (const fid of fSet) {
+                const f = board.frames[fid];
+                if (f && !f.deletedAt && f.y >= startFy - 4) {
+                  f.y = Math.round(f.y + dy);
+                  f.updatedAt = now;
+                  for (const n of getGroupNodes(fid)) { n.y = Math.round(n.y + dy); n.updatedAt = now; movedIds.add(n.id); }
+                }
+              }
+            } else {
+              shiftColumnDown(B.frameId || null, B, dy);
+            }
+            expandedCount++;
             changed = true;
           }
         }
@@ -728,17 +750,21 @@ export class NotesEngine {
       const na = board.nodes[e.from];
       const nb = board.nodes[e.to];
       if (!na || !nb || !(e.label && e.label.trim())) continue;
-      const mx = (na.x + nb.x + NODE_LAYOUT_W) / 2;
-      const my = (na.y + effH(na) / 2 + nb.y + effH(nb) / 2) / 2;
+      const midPt = computeEdgeMidpoint(na, nb, e.style);
       const lw = estimateEdgeLabelWidth(e.label);
       for (const nid of nSet) {
         if (nid === na.id || nid === nb.id) continue;
         const mid = board.nodes[nid];
         if (!mid || mid.deletedAt || (mid.frameId || null) !== (na.frameId || null)) continue;
+        const multi = (mid.items || []).length >= 2;
         const mh = effH(mid);
-        if (mx + lw / 2 > mid.x - 4 && mx - lw / 2 < mid.x + NODE_LAYOUT_W + 4 && my + 14 > mid.y - 4 && my - 14 < mid.y + mh + 4) {
-          const dy = Math.max(0, Math.round(my + 42) - mid.y);
-          if (dy > 0) shiftColumnDown(mid.frameId || null, mid, dy);
+        const mx1 = mid.x - 2;
+        const mx2 = mid.x + NODE_LAYOUT_W + (multi ? 10 : 0) + 2;
+        const my1 = mid.y - (multi ? 10 : 0) - 2;
+        const my2 = mid.y + mh + 2;
+        if (midPt.mx + lw / 2 > mx1 && midPt.mx - lw / 2 < mx2 && midPt.my + 14 > my1 && midPt.my - 14 < my2) {
+          const dy = Math.max(0, Math.round(midPt.my + 44) - (mid.y - (multi ? 10 : 0)));
+          if (dy > 0) { shiftColumnDown(mid.frameId || null, mid, dy); expandedCount++; }
         }
       }
     }
@@ -752,8 +778,8 @@ export class NotesEngine {
       let maxR = f.x + f.w;
       let maxB = f.y + f.h;
       for (const n of members) {
-        maxR = Math.max(maxR, n.x + NODE_LAYOUT_W + 32);
-        maxB = Math.max(maxB, n.y + effH(n) + 32);
+        maxR = Math.max(maxR, n.x + NODE_LAYOUT_W + 36);
+        maxB = Math.max(maxB, n.y + effH(n) + 36);
       }
       const nw = Math.round(maxR - f.x);
       const nh = Math.round(maxB - f.y);
@@ -771,8 +797,8 @@ export class NotesEngine {
         for (let j = i + 1; j < liveF.length; j++) {
           const f2 = liveF[j];
           const yOverlap = f1.y < f2.y + f2.h && f1.y + f1.h > f2.y;
-          if (yOverlap && f2.x < f1.x + f1.w + 40) {
-            const pushX = Math.round(f1.x + f1.w + 40 - f2.x);
+          if (yOverlap && f2.x < f1.x + f1.w + 48) {
+            const pushX = Math.round(f1.x + f1.w + 48 - f2.x);
             f2.x += pushX;
             f2.updatedAt = now;
             for (const n of getGroupNodes(f2.id)) { n.x = Math.round(n.x + pushX); n.updatedAt = now; }
@@ -780,6 +806,7 @@ export class NotesEngine {
         }
       }
     }
+    return { expandedCount, ...auditBoardClearance(board) };
   }
 
   autoLayoutEdgesOnly() {
@@ -827,13 +854,13 @@ export class NotesEngine {
       }
       const colKeys = [...cols.keys()].sort((a, z) => a - z);
       const baseX = gk === "__free__" ? 80 : 112;
-      const baseY = gk === "__free__" ? cursorY : cursorY + 48;
+      const baseY = gk === "__free__" ? cursorY : cursorY + 52;
       const colX = new Map();
       if (colKeys.length) colX.set(colKeys[0], baseX);
       for (let i = 0; i < colKeys.length - 1; i++) {
         const c1 = colKeys[i];
         const c2 = colKeys[i + 1];
-        let gap = 104;
+        let gap = 112;
         for (const e of gEdges) {
           const lf = layer.get(e.from);
           const lt = layer.get(e.to);
@@ -854,18 +881,21 @@ export class NotesEngine {
           return avgY(a.id) - avgY(z.id) || a.y - z.y;
         });
         const hasColLabel = gEdges.some((e) => layer.get(e.from) === ck && layer.get(e.to) === ck && Boolean(e.label && e.label.trim()));
-        const rowStep = hasColLabel ? 216 : 180;
+        const rowStep = hasColLabel ? 240 : 192;
         arr.forEach((n, idx) => {
-          n.x = colX.get(ck);
-          n.y = baseY + idx * rowStep;
-          n.updatedAt = now;
+          if (!n.pinned) {
+            n.x = colX.get(ck);
+            n.y = baseY + idx * rowStep;
+            n.updatedAt = now;
+          }
           colPos.set(n.id, n.y);
         });
       }
       const shiftColDown = (anchor, dy) => {
+        if (anchor.pinned) return;
         const arr = cols.get(layer.get(anchor.id)) || [];
         for (const n of arr) {
-          if (n.y >= anchor.y - 4) { n.y = Math.round(n.y + dy); n.updatedAt = now; }
+          if (!n.pinned && n.y >= anchor.y - 4) { n.y = Math.round(n.y + dy); n.updatedAt = now; }
         }
       };
       const sortedEdges = [...gEdges].sort((e1, e2) => {
@@ -879,23 +909,42 @@ export class NotesEngine {
         if (!(e.label && e.label.trim())) continue;
         const na = b.nodes[e.from];
         const nb = b.nodes[e.to];
-        const mx = (na.x + nb.x + NODE_LAYOUT_W) / 2;
-        const my = (na.y + effH(na) / 2 + nb.y + effH(nb) / 2) / 2;
+        const midPt = computeEdgeMidpoint(na, nb, e.style);
         const lw = estimateEdgeLabelWidth(e.label);
         for (const mid of gNodes) {
-          if (mid.id === na.id || mid.id === nb.id) continue;
+          if (mid.id === na.id || mid.id === nb.id || mid.pinned) continue;
+          const multi = (mid.items || []).length >= 2;
           const mh = effH(mid);
-          if (mx + lw / 2 > mid.x - 4 && mx - lw / 2 < mid.x + NODE_LAYOUT_W + 4 && my + 14 > mid.y - 4 && my - 14 < mid.y + mh + 4) {
-            const dy = Math.max(0, Math.round(my + 42) - mid.y);
+          const mx1 = mid.x - 2;
+          const mx2 = mid.x + NODE_LAYOUT_W + (multi ? 10 : 0) + 2;
+          const my1 = mid.y - (multi ? 10 : 0) - 2;
+          const my2 = mid.y + mh + 2;
+          if (midPt.mx + lw / 2 > mx1 && midPt.mx - lw / 2 < mx2 && midPt.my + 14 > my1 && midPt.my - 14 < my2) {
+            const dy = Math.max(0, Math.round(midPt.my + 44) - (mid.y - (multi ? 10 : 0)));
             if (dy > 0) shiftColDown(mid, dy);
           }
         }
       }
       this.separateEdgeLabels(b, sortedEdges, effH, shiftColDown);
+      const pinnedList = gNodes.filter((n) => n.pinned);
+      if (pinnedList.length) {
+        for (const n of gNodes) {
+          if (n.pinned) continue;
+          for (const p of pinnedList) {
+            const xHit = n.x < p.x + NODE_LAYOUT_W + 32 && n.x + NODE_LAYOUT_W + 32 > p.x;
+            const yHit = n.y < p.y + effH(p) + 32 && n.y + effH(n) + 32 > p.y;
+            if (xHit && yHit) {
+              n.y = Math.round(p.y + effH(p) + 44);
+              n.updatedAt = now;
+            }
+          }
+        }
+      }
       for (const ck of colKeys) {
         const arr = (cols.get(ck) || []).sort((a, z) => a.y - z.y);
         for (let i = 1; i < arr.length; i++) {
-          const minTop = arr[i - 1].y + effH(arr[i - 1]) + 28;
+          if (arr[i].pinned) continue;
+          const minTop = arr[i - 1].y + effH(arr[i - 1]) + 44;
           if (arr[i].y < minTop) { arr[i].y = Math.round(minTop); arr[i].updatedAt = now; }
         }
       }
@@ -909,18 +958,18 @@ export class NotesEngine {
         maxX = Math.max(maxX, n.x + NODE_LAYOUT_W);
         maxY = Math.max(maxY, n.y + effH(n));
       }
-      if (gk !== "__free__" && b.frames[gk] && !b.frames[gk].deletedAt) {
-        b.frames[gk].x = minX - 32;
-        b.frames[gk].y = minY - 48;
-        b.frames[gk].w = Math.max(280, (maxX - minX) + 64);
-        b.frames[gk].h = Math.max(180, (maxY - minY) + 84);
+      if (gk !== "__free__" && b.frames[gk] && !b.frames[gk].deletedAt && !b.frames[gk].locked) {
+        b.frames[gk].x = minX - 36;
+        b.frames[gk].y = minY - 52;
+        b.frames[gk].w = Math.max(280, (maxX - minX) + 72);
+        b.frames[gk].h = Math.max(180, (maxY - minY) + 88);
         b.frames[gk].updatedAt = now;
       }
-      cursorY = maxY + 112;
+      cursorY = maxY + 124;
     }
     this.touchBoard(b);
     this.emit("layout");
-    return true;
+    return { ok: true, ...auditBoardClearance(b) };
   }
 
   searchNodes(query) {
@@ -931,6 +980,19 @@ export class NotesEngine {
       if ((n.title || "").toLowerCase().includes(q)) return true;
       return (n.items || []).some((it) => (it.name || "").toLowerCase().includes(q) || (it.text || "").toLowerCase().includes(q));
     });
+  }
+
+  searchNodesAllBoards(query) {
+    const q = String(query || "").trim().toLowerCase();
+    if (!q) return [];
+    const hits = [];
+    for (const b of this.getLiveBoards()) {
+      for (const n of this.getLiveNodes(b)) {
+        const match = (n.title || "").toLowerCase().includes(q) || (n.items || []).some((it) => (it.name || "").toLowerCase().includes(q) || (it.text || "").toLowerCase().includes(q));
+        if (match) hits.push({ boardId: b.id, boardName: b.name, node: n });
+      }
+    }
+    return hits;
   }
 
   getFocusSet() {

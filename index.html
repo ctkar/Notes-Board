@@ -1,14 +1,14 @@
 <!DOCTYPE html>
-<html lang="zh-HK" data-theme="dark" data-ui-mode="tablet">
+<html lang="zh-HK" data-theme="dark" data-ui-mode="tablet" data-scene="build">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="theme-color" content="#151a21">
-  <title>Notes 無限溫習白板 v6</title>
+  <title>Notes 無限溫習白板 v7</title>
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./css/app.css?v=v6">
+  <link rel="stylesheet" href="./css/app.css?v=v7">
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -16,22 +16,40 @@
       <div class="topbar-group">
         <button class="icon-btn" id="btnSidebarToggle" type="button" aria-label="開關科目欄" title="科目欄"></button>
         <span class="brand-title" id="activeBoardTitle">CHIN</span>
-        <span class="ver-badge" id="appVerBadge">v6</span>
+        <span class="ver-badge" id="appVerBadge">v7</span>
       </div>
       <div class="topbar-search">
-        <input type="search" id="searchInput" placeholder="搜尋筆記跳轉..." aria-label="搜尋筆記" autocomplete="off">
+        <div class="topbar-search-box">
+          <input type="search" id="searchInput" placeholder="搜尋筆記..." aria-label="搜尋筆記" autocomplete="off">
+          <button class="search-scope-btn" id="btnSearchScope" type="button" title="切換本科或全科搜尋">本科</button>
+        </div>
         <div class="search-dropdown hidden" id="searchResults"></div>
       </div>
+      <div class="scene-switch" id="sceneSwitch" role="tablist" aria-label="工作模式">
+        <button class="scene-btn active" id="btnSceneBuild" data-scene-val="build" type="button" role="tab" aria-selected="true">建圖</button>
+        <button class="scene-btn" id="btnSceneStudy" data-scene-val="study" type="button" role="tab" aria-selected="false">溫習</button>
+      </div>
       <div class="topbar-group topbar-tools">
-        <button class="chip-btn" id="btnUndo" type="button" aria-label="復原" title="復原 (Ctrl+Z)"></button>
-        <button class="chip-btn" id="btnRedo" type="button" aria-label="重做" title="重做 (Ctrl+Y)"></button>
-        <button class="chip-btn active" id="btnMagnet" type="button" aria-label="磁吸對齊" title="磁吸開關 (拖拉按Alt暫關)"></button>
-        <button class="chip-btn" id="btnBoxSelect" type="button" aria-label="框選多拉" title="框選多拉 (Shift+拖)"></button>
-        <button class="chip-btn" id="btnUnread" type="button" aria-label="只睇未熟" title="只睇紅燈未熟"></button>
-        <button class="chip-btn" id="btnMaskMode" type="button" aria-label="遮罩自測" title="文字/圖片遮罩自測"></button>
-        <button class="chip-btn" id="btnUiMode" type="button" aria-label="切換平板或電腦模式" title="平板/電腦模式"></button>
-        <button class="chip-btn" id="btnTheme" type="button" aria-label="切換紙色或深色" title="護眼紙色/深色"></button>
-        <button class="chip-btn" id="btnCloudModal" type="button" aria-label="雲端與備份" title="雲端同步與JSON備份"></button>
+        <button class="icon-btn" id="btnUndo" type="button" aria-label="復原" title="復原 (Ctrl+Z)"></button>
+        <button class="icon-btn" id="btnRedo" type="button" aria-label="重做" title="重做 (Ctrl+Y)"></button>
+        <button class="chip-btn only-study" id="btnUnread" type="button" aria-label="只睇未熟" title="只睇紅燈未熟"></button>
+        <button class="chip-btn only-study" id="btnMaskMode" type="button" aria-label="遮罩自測" title="文字/圖片遮罩自測"></button>
+        <div class="menu-anchor">
+          <button class="chip-btn" id="btnMoreMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="更多工具" title="磁吸、框選與介面設定"></button>
+          <div class="popover-menu hidden" id="morePopover" role="menu">
+            <button class="popover-item" id="btnMagnet" type="button" role="menuitemcheckbox" aria-label="磁吸對齊"></button>
+            <button class="popover-item" id="btnBoxSelect" type="button" role="menuitemcheckbox" aria-label="框選多拉"></button>
+            <div class="popover-sep"></div>
+            <button class="popover-item" id="btnUiMode" type="button" role="menuitem" aria-label="切換平板或電腦模式"></button>
+            <button class="popover-item" id="btnTheme" type="button" role="menuitem" aria-label="切換紙色或深色"></button>
+            <div class="popover-sep"></div>
+            <div class="popover-note" id="backupAgeNote">離線備份：尚未匯出</div>
+          </div>
+        </div>
+        <button class="chip-btn" id="btnCloudModal" type="button" aria-label="雲端與備份" title="雲端同步與JSON備份">
+          <span class="sync-dot" id="syncDot" aria-hidden="true"></span>
+          <span class="sync-lbl">同步</span>
+        </button>
       </div>
     </header>
 
@@ -47,7 +65,7 @@
       </aside>
       <div class="sidebar-scrim hidden" id="sidebarScrim"></div>
 
-      <main class="canvas-stage" id="canvasStage" aria-label="無限筆記白板">
+      <main class="canvas-stage" id="canvasStage" data-zoom-tier="detail" aria-label="無限筆記白板">
         <div class="world-layer" id="worldLayer">
           <div class="frames-layer" id="framesLayer"></div>
           <svg class="edges-layer" id="edgesLayer" width="1" height="1" overflow="visible"></svg>
@@ -57,7 +75,13 @@
         <div class="snap-guide snap-h hidden" id="snapGuideH"></div>
         <div class="snap-guide snap-v hidden" id="snapGuideV"></div>
         <div class="marquee-box hidden" id="marqueeBox"></div>
-        <div class="empty-hint hidden" id="emptyHint">按下方新增檔案，或 Ctrl+V 秒貼截圖與筆記</div>
+        <div class="empty-hint hidden" id="emptyHint">按下方「新增」，或 Ctrl+V 秒貼截圖與筆記</div>
+
+        <div class="health-bar hidden" id="healthBar" role="status" aria-live="polite">
+          <span class="health-bar-txt" id="healthBarTxt"></span>
+          <button class="health-bar-btn hidden" id="healthBarUndo" type="button">復原</button>
+          <button class="health-bar-btn" id="healthBarClose" type="button" aria-label="關閉提示">收起</button>
+        </div>
 
         <div class="zoom-hud">
           <button class="hud-btn" id="btnZoomOut" type="button" aria-label="縮小"></button>
@@ -66,16 +90,22 @@
         </div>
 
         <div class="minimap-box" id="minimapBox" title="點擊或拖拉即時瀏覽">
-          <canvas id="minimapCanvas" width="156" height="104"></canvas>
+          <canvas id="minimapCanvas" width="162" height="108"></canvas>
         </div>
 
         <div class="bottom-dock" id="bottomDock" role="toolbar" aria-label="核心白板工具">
-          <button class="dock-btn" id="btnAutoLayout" type="button" title="只執座標與解線，唔改手動分類"></button>
-          <button class="dock-btn" id="btnConnect" type="button" title="點擊兩個節點拉聯繫線"></button>
-          <button class="dock-btn primary" id="btnAddFile" type="button" title="新增文字、相片、PDF 或 Word"></button>
-          <button class="dock-btn" id="btnAddFrame" type="button" title="新增單元分區框"></button>
-          <button class="dock-btn" id="btnImportAI" type="button" title="匯入 Gemini JSON（新科目/單卡/Flow）"></button>
-          <button class="dock-btn accent" id="btnExportAI" type="button" title="匯出 Markdown 畀 Gemini 分析"></button>
+          <button class="dock-btn only-build" id="btnAutoLayout" type="button" title="只執座標與解線，唔改手動分類與圖釘卡"></button>
+          <button class="dock-btn only-build" id="btnConnect" type="button" title="點擊兩個節點拉聯繫線"></button>
+          <button class="dock-btn primary only-build" id="btnAddFile" type="button" title="新增文字、相片、PDF 或 Word"></button>
+          <div class="menu-anchor">
+            <button class="dock-btn accent" id="btnAIMenu" type="button" aria-haspopup="menu" aria-expanded="false" title="分區框、匯入 AI JSON 與匯出 Markdown"></button>
+            <div class="popover-menu up hidden" id="aiPopover" role="menu">
+              <button class="popover-item" id="btnAddFrame" type="button" role="menuitem"></button>
+              <div class="popover-sep"></div>
+              <button class="popover-item" id="btnImportAI" type="button" role="menuitem"></button>
+              <button class="popover-item" id="btnExportAI" type="button" role="menuitem"></button>
+            </div>
+          </div>
         </div>
       </main>
 
@@ -87,6 +117,6 @@
   <div class="toast hidden" id="toastBox" role="status" aria-live="polite"></div>
   <input type="file" id="hiddenFileInput" class="hidden" multiple accept="image/*,.pdf,.doc,.docx,.txt,.md">
   <input type="file" id="hiddenJsonInput" class="hidden" accept=".json,application/json">
-  <script type="module" src="./js/app.js?v=v6"></script>
+  <script type="module" src="./js/app.js?v=v7"></script>
 </body>
 </html>
