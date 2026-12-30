@@ -39,3 +39,18 @@
 - **現象**：`68%` 縮放下 18/18 張卡標題出現 `…` 截斷、13 條框內膠囊壓卡及重複 `STACK / N` 雜訊；`canvas.js` `pointercancel` 只回滾分區框，中斷節點拖拉或 marquee 會誤提交半途狀態。
 - **根因**：4 個檔案殘留 `w: 220`／`h: 112`（與 CSS `224px` 脫節）、匯入器預設欄距 `290px`、垂直邊淨空僅 `56px` 且未計入疊檔 `translate(10px,-10px)` 外廓；`pointercancel` 缺 `this.drag` 與 `this.marquee` 分支。
 - **防範**：統一 `NODE_LAYOUT_W=224`／`NODE_LAYOUT_H=148`、補齊 `auditBoardClearance`＋Test 15 零重疊斷言、純 CSS 3 級語義縮放、場景工具列收斂及 `validate.mjs` v7 全鏈回歸鎖。
+
+## 8. Markdown 匯出頁尾字面 `{{` 觸發 Test 18 斷言失敗
+- **現象**：`v8` Part 1 首輪 `tools/test.mjs` Test 18 報 `assert.ok(!wmd.includes("{{"))` 失敗並回滾 6 檔。
+- **根因**：`compileWeaknessMarkdown()` 內文已過 `stripCloze()`，但頁尾給 AI 嘅提示句字面寫咗 `{{遮罩詞}}`，誤污染輸出。
+- **防範**：凡匯出器承諾剝離 Cloze 語法，頁尾提示一律用中文描述「雙大括號」而非字面 `{{`，維持整份輸出零殘留語法標記。
+
+## 9. 補丁前置掃描誤中 `tools/validate.mjs` 自身 XSS 正則
+- **現象**：`v8` Part 3B 預檢報 `XSS sink detected in tools/validate.mjs` 並中止（零寫碟）。
+- **根因**：記憶體預檢迴圈對 `allTargets`（含 `tools/validate.mjs`）套用 XSS 正則，誤撞門禁腳本自身嘅檢測字面量。
+- **防範**：前置 XSS／禁詞掃描排除門禁自身（`rel !== "tools/validate.mjs"`），與 `validate.mjs` 只掃 `js/*.js` 保持一致；門禁腳本繼續過 ESM 語法預檢。
+
+## 10. `git status --porcelain` 呼叫 `.trim()` 削走首行前導空格導致漏提交
+- **現象**：`v8` Part 3B 顯示 `Written (12)` 含 `LESSONS.md`，但 `GIT COMMIT OK (14 files)` 漏咗 `LESSONS.md`。
+- **根因**：`runGit()` 對輸出執行 `.trim()`，削走第 1 行 ` M LESSONS.md` 開頭空格，令 `line.slice(3)` 變成 `ESSONS.md` 而無法命中白名單。
+- **防範**：解析 `git status --porcelain` 嚴禁先 `.trim()`；僅標準化換行後逐行切片（或用正則剝除狀態欄）。
