@@ -1,0 +1,9 @@
+{
+  "name": "Notes 無限溫習白板",
+  "short_name": "Notes白板",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f6f5f0",
+  "theme_color": "#2f6f5e",
+  "icons": []
+}

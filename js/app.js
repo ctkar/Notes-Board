@@ -1,0 +1,475 @@
+import { createInitialState, uid } from './data.js?v=v2';
+import { putBlob, uploadToCloudinary } from './idb.js?v=v2';
+import { NotesEngine } from './engine.js?v=v2';
+import { getCurrentUser, loadLocalState, saveLocalState, signInGoogle, syncWithCloud } from './net.js?v=v2';
+import { compileBoardMarkdown } from './export.js?v=v2';
+import { CanvasController } from './canvas.js?v=v2';
+import { WhiteboardView, makeIcon, setBtnContent } from './view.js?v=v2';
+
+const els = {
+  sidebar: document.getElementById("sidebar"),
+  sidebarScrim: document.getElementById("sidebarScrim"),
+  boardList: document.getElementById("boardList"),
+  activeBoardTitle: document.getElementById("activeBoardTitle"),
+  stage: document.getElementById("canvasStage"),
+  world: document.getElementById("worldLayer"),
+  framesLayer: document.getElementById("framesLayer"),
+  edgesLayer: document.getElementById("edgesLayer"),
+  nodesLayer: document.getElementById("nodesLayer"),
+  guideH: document.getElementById("snapGuideH"),
+  guideV: document.getElementById("snapGuideV"),
+  marquee: document.getElementById("marqueeBox"),
+  emptyHint: document.getElementById("emptyHint"),
+  zoomHud: document.getElementById("zoomHud"),
+  minimapBox: document.getElementById("minimapBox"),
+  minimapCanvas: document.getElementById("minimapCanvas"),
+  detailDrawer: document.getElementById("detailDrawer"),
+  modalBackdrop: document.getElementById("modalBackdrop"),
+  toastBox: document.getElementById("toastBox"),
+  searchInput: document.getElementById("searchInput"),
+  searchResults: document.getElementById("searchResults"),
+  hiddenFileInput: document.getElementById("hiddenFileInput"),
+  hiddenJsonInput: document.getElementById("hiddenJsonInput")
+};
+
+const saved = loadLocalState();
+const engine = new NotesEngine(saved || createInitialState());
+let pendingStackNodeId = null;
+let toastTimer = 0;
+
+function toast(msg) {
+  els.toastBox.textContent = String(msg).slice(0, 18);
+  els.toastBox.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => els.toastBox.classList.add("hidden"), 2000);
+}
+
+function closeModal() {
+  els.modalBackdrop.classList.add("hidden");
+  els.modalBackdrop.replaceChildren();
+}
+
+function openModal(title, builder) {
+  els.modalBackdrop.replaceChildren();
+  const card = document.createElement("div");
+  card.className = "modal-card";
+  const h = document.createElement("h2");
+  h.className = "modal-title";
+  h.textContent = title;
+  card.appendChild(h);
+  builder(card);
+  els.modalBackdrop.appendChild(card);
+  els.modalBackdrop.classList.remove("hidden");
+}
+
+els.modalBackdrop.addEventListener("click", (e) => {
+  if (e.target === els.modalBackdrop) closeModal();
+});
+
+const view = new WhiteboardView(engine, els, {
+  onSelectBoard: (bid) => {
+    engine.setActiveBoard(bid);
+    closeSidebarOnTablet();
+  },
+  onStackAdd: (nid) => {
+    openAddContentModal(nid);
+  },
+  onEditEdge: (eid) => {
+    const e = engine.getBoard().edges[eid];
+    if (!e) return;
+    openModal("聯繫線標籤", (card) => {
+      const inp = document.createElement("input");
+      inp.className = "modal-input";
+      inp.value = e.label || "";
+      inp.placeholder = "例如：因果、對比、例子";
+      const acts = document.createElement("div");
+      acts.className = "modal-actions";
+      const del = document.createElement("button");
+      del.type = "button"; del.className = "chip-btn"; del.textContent = "刪除連線";
+      del.addEventListener("click", () => { engine.deleteEdge(eid); closeModal(); });
+      const ok = document.createElement("button");
+      ok.type = "button"; ok.className = "dock-btn accent"; ok.textContent = "儲存";
+      ok.addEventListener("click", () => { engine.updateEdgeLabel(eid, inp.value); closeModal(); });
+      acts.append(del, ok);
+      card.append(inp, acts);
+      setTimeout(() => inp.focus(), 20);
+    });
+  }
+});
+
+const canvas = new CanvasController(engine, els, {
+  onTransform: () => { view.renderNodes(); view.renderMinimap(); },
+  onLiveMove: () => { view.renderLiveGeometry(); },
+  onStageTap: () => {
+    engine.ui.selectedNodeIds.clear();
+    engine.ui.connectFromId = null;
+    view.renderAll();
+  },
+  onNodeTap: (nid) => {
+    if (engine.ui.connectMode) {
+      if (!engine.ui.connectFromId) {
+        engine.ui.connectFromId = nid;
+        toast("揀目標節點");
+        view.renderAll();
+      } else if (engine.ui.connectFromId === nid) {
+        engine.ui.connectFromId = null;
+        view.renderAll();
+      } else {
+        engine.addEdge(engine.ui.connectFromId, nid, "");
+        engine.ui.connectFromId = null;
+        toast("已拉聯繫線");
+      }
+      return;
+    }
+    engine.ui.activeNodeId = nid;
+    view.renderAll();
+  }
+});
+
+function closeSidebarOnTablet() {
+  if (document.documentElement.dataset.uiMode === "tablet") {
+    els.sidebar.classList.remove("open");
+    els.sidebarScrim.classList.add("hidden");
+  }
+}
+
+function applyUiMode(mode) {
+  const m = mode === "desktop" ? "desktop" : "tablet";
+  document.documentElement.dataset.uiMode = m;
+  try { localStorage.setItem("notes_ui_mode", m); } catch (_) {}
+  setBtnContent(document.getElementById("btnUiMode"), m === "tablet" ? "tablet" : "desktop", m === "tablet" ? "平板" : "電腦");
+  els.sidebar.classList.remove("open", "collapsed");
+  els.sidebarScrim.classList.add("hidden");
+}
+
+function applyTheme(theme) {
+  const t = theme === "dark" ? "dark" : "paper";
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem("notes_theme", t); } catch (_) {}
+  setBtnContent(document.getElementById("btnTheme"), t === "dark" ? "moon" : "sun", t === "dark" ? "深色" : "紙色");
+}
+
+function syncToolbarState() {
+  document.getElementById("btnUndo").disabled = !engine.undoStack.length;
+  document.getElementById("btnRedo").disabled = !engine.redoStack.length;
+  document.getElementById("btnMagnet").classList.toggle("active", engine.ui.magnetOn);
+  document.getElementById("btnBoxSelect").classList.toggle("active", canvas.boxSelectMode);
+  document.getElementById("btnUnread").classList.toggle("active", engine.ui.unreadOnly);
+  document.getElementById("btnMaskMode").classList.toggle("active", engine.ui.selfTestMask);
+  document.getElementById("btnConnect").classList.toggle("active", engine.ui.connectMode);
+  els.stage.classList.toggle("connect-mode", engine.ui.connectMode);
+}
+
+function getViewportCenter() {
+  const r = els.stage.getBoundingClientRect();
+  return canvas.screenToWorld(r.left + r.width / 2 - 110, r.top + r.height / 2 - 56);
+}
+
+async function ingestFiles(fileList, targetNodeId = null) {
+  const arr = [...fileList];
+  if (!arr.length) return;
+  const pt = getViewportCenter();
+  for (let i = 0; i < arr.length; i++) {
+    const f = arr[i];
+    const mime = f.type || "";
+    const lower = (f.name || "").toLowerCase();
+    let type = "text";
+    if (mime.startsWith("image/")) type = "photo";
+    else if (mime === "application/pdf" || lower.endsWith(".pdf")) type = "pdf";
+    else if (lower.endsWith(".doc") || lower.endsWith(".docx")) type = "word";
+    let text = "";
+    let blobId = "";
+    if (type === "text" && f.size < 250000) {
+      text = await f.text();
+    } else {
+      blobId = uid("blob");
+      try { await putBlob(blobId, f, { name: f.name, mime }); } catch (_) {}
+    }
+    const item = { type, name: f.name || "貼上檔案", text, blobId, cloudUrl: "", mime };
+    let ownerNodeId = targetNodeId;
+    let createdItem = null;
+    if (targetNodeId) {
+      createdItem = engine.addItemToNode(targetNodeId, item);
+    } else {
+      const n = engine.addNode({ title: (f.name || "新檔案").replace(/\.[^.]+$/, ""), x: Math.round(pt.x + i * 24), y: Math.round(pt.y + i * 24), item });
+      ownerNodeId = n && n.id;
+      createdItem = n && n.items[0];
+    }
+    if (blobId && ownerNodeId && createdItem) {
+      uploadToCloudinary(f, f.name).then((res) => {
+        if (res && res.url) engine.updateItem(ownerNodeId, createdItem.id, { cloudUrl: res.url }, false);
+      });
+    }
+  }
+  toast(targetNodeId ? "已疊加檔案" : "已加入白板");
+}
+
+function openAddContentModal(targetNodeId = null) {
+  openModal(targetNodeId ? "疊加資料到此節點" : "新增筆記檔案", (card) => {
+    const row = document.createElement("div");
+    row.className = "drawer-row";
+    const fileBtn = document.createElement("button");
+    fileBtn.type = "button"; fileBtn.className = "dock-btn primary";
+    setBtnContent(fileBtn, "photo", "揀相片 / PDF / Word");
+    fileBtn.addEventListener("click", () => {
+      pendingStackNodeId = targetNodeId;
+      closeModal();
+      els.hiddenFileInput.value = "";
+      els.hiddenFileInput.click();
+    });
+    row.appendChild(fileBtn);
+    const titleInp = document.createElement("input");
+    titleInp.className = "modal-input";
+    titleInp.placeholder = "文字筆記標題";
+    const bodyInp = document.createElement("textarea");
+    bodyInp.className = "note-textarea";
+    bodyInp.placeholder = "輸入重點（用 {{詞語}} 設遮罩自測）";
+    const acts = document.createElement("div");
+    acts.className = "modal-actions";
+    const ok = document.createElement("button");
+    ok.type = "button"; ok.className = "dock-btn accent"; ok.textContent = "建立文字筆記";
+    ok.addEventListener("click", () => {
+      const name = titleInp.value.trim() || "文字筆記";
+      const item = { type: "text", name, text: bodyInp.value };
+      if (targetNodeId) {
+        engine.addItemToNode(targetNodeId, item);
+      } else {
+        const pt = getViewportCenter();
+        const n = engine.addNode({ title: name, x: Math.round(pt.x), y: Math.round(pt.y), item });
+        if (n) engine.ui.activeNodeId = n.id;
+      }
+      closeModal();
+      view.renderAll();
+    });
+    acts.appendChild(ok);
+    card.append(row, titleInp, bodyInp, acts);
+  });
+}
+
+function initIconsAndBindings() {
+  setBtnContent(document.getElementById("btnSidebarToggle"), "menu", "");
+  setBtnContent(document.getElementById("btnUndo"), "undo", "");
+  setBtnContent(document.getElementById("btnRedo"), "redo", "");
+  setBtnContent(document.getElementById("btnMagnet"), "magnet", "磁吸");
+  setBtnContent(document.getElementById("btnBoxSelect"), "box", "框選");
+  setBtnContent(document.getElementById("btnUnread"), "filter", "未熟");
+  setBtnContent(document.getElementById("btnMaskMode"), "eyeOff", "自測");
+  setBtnContent(document.getElementById("btnCloudModal"), "cloud", "同步");
+  setBtnContent(document.getElementById("btnAddBoard"), "plus", "新科目");
+  setBtnContent(document.getElementById("btnZoomOut"), "minus", "");
+  setBtnContent(document.getElementById("btnZoomIn"), "plus", "");
+  setBtnContent(document.getElementById("btnAutoLayout"), "layout", "AI自動排列");
+  setBtnContent(document.getElementById("btnConnect"), "link", "聯繫線");
+  setBtnContent(document.getElementById("btnAddFile"), "plus", "新增檔案");
+  setBtnContent(document.getElementById("btnAddFrame"), "frame", "分區框");
+  setBtnContent(document.getElementById("btnExportAI"), "export", "匯出AI分析");
+
+  document.getElementById("btnSidebarToggle").addEventListener("click", () => {
+    if (document.documentElement.dataset.uiMode === "tablet") {
+      const open = els.sidebar.classList.toggle("open");
+      els.sidebarScrim.classList.toggle("hidden", !open);
+    } else {
+      els.sidebar.classList.toggle("collapsed");
+    }
+  });
+  els.sidebarScrim.addEventListener("click", closeSidebarOnTablet);
+
+  document.getElementById("btnUndo").addEventListener("click", () => { if (engine.undo()) toast("已復原"); });
+  document.getElementById("btnRedo").addEventListener("click", () => { if (engine.redo()) toast("已重做"); });
+  document.getElementById("btnMagnet").addEventListener("click", () => { engine.ui.magnetOn = !engine.ui.magnetOn; syncToolbarState(); toast(engine.ui.magnetOn ? "磁吸開" : "磁吸關"); });
+  document.getElementById("btnBoxSelect").addEventListener("click", () => { canvas.boxSelectMode = !canvas.boxSelectMode; syncToolbarState(); });
+  document.getElementById("btnUnread").addEventListener("click", () => { engine.ui.unreadOnly = !engine.ui.unreadOnly; syncToolbarState(); view.renderAll(); });
+  document.getElementById("btnMaskMode").addEventListener("click", () => { engine.ui.selfTestMask = !engine.ui.selfTestMask; syncToolbarState(); view.renderAll(); });
+  document.getElementById("btnUiMode").addEventListener("click", () => applyUiMode(document.documentElement.dataset.uiMode === "tablet" ? "desktop" : "tablet"));
+  document.getElementById("btnTheme").addEventListener("click", () => applyTheme(document.documentElement.dataset.theme === "dark" ? "paper" : "dark"));
+
+  document.getElementById("btnZoomOut").addEventListener("click", () => canvas.zoomCenter(0.84));
+  document.getElementById("btnZoomIn").addEventListener("click", () => canvas.zoomCenter(1.19));
+  els.zoomHud.addEventListener("click", () => canvas.fitView());
+
+  document.getElementById("btnAutoLayout").addEventListener("click", () => {
+    if (engine.autoLayoutEdgesOnly()) { canvas.fitView(); toast("已執線排列"); }
+  });
+  document.getElementById("btnConnect").addEventListener("click", () => {
+    engine.ui.connectMode = !engine.ui.connectMode;
+    engine.ui.connectFromId = null;
+    syncToolbarState();
+    toast(engine.ui.connectMode ? "揀起點節點" : "結束連線");
+  });
+  document.getElementById("btnAddFile").addEventListener("click", () => openAddContentModal(null));
+  document.getElementById("btnAddFrame").addEventListener("click", () => {
+    const pt = getViewportCenter();
+    engine.addFrame({ title: "單元分區", x: Math.round(pt.x - 120), y: Math.round(pt.y - 80) });
+    toast("已加分區框");
+  });
+
+  document.getElementById("btnAddBoard").addEventListener("click", () => {
+    openModal("新增獨立科目", (card) => {
+      const inp = document.createElement("input");
+      inp.className = "modal-input";
+      inp.placeholder = "例如：ICT、PHY、HIST";
+      const acts = document.createElement("div");
+      acts.className = "modal-actions";
+      const ok = document.createElement("button");
+      ok.type = "button"; ok.className = "dock-btn accent"; ok.textContent = "建立科目";
+      ok.addEventListener("click", () => { if (engine.addBoard(inp.value)) { closeModal(); closeSidebarOnTablet(); } });
+      acts.appendChild(ok);
+      card.append(inp, acts);
+      setTimeout(() => inp.focus(), 20);
+    });
+  });
+
+  document.getElementById("btnExportAI").addEventListener("click", () => {
+    const md = compileBoardMarkdown(engine.getBoard());
+    openModal("匯出文檔 AI 分析 (Gemini Markdown)", (card) => {
+      const ta = document.createElement("textarea");
+      ta.className = "export-pre";
+      ta.readOnly = true;
+      ta.value = md;
+      const acts = document.createElement("div");
+      acts.className = "modal-actions";
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button"; copyBtn.className = "dock-btn accent"; copyBtn.textContent = "複製貼去 Gemini";
+      copyBtn.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(md); toast("已複製 Markdown"); } catch (_) { ta.select(); }
+      });
+      const dlBtn = document.createElement("button");
+      dlBtn.type = "button"; dlBtn.className = "chip-btn"; dlBtn.textContent = "下載 .md";
+      dlBtn.addEventListener("click", () => {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
+        a.download = (engine.getBoard().name || "notes") + "-gemini.md";
+        a.click();
+      });
+      acts.append(dlBtn, copyBtn);
+      card.append(ta, acts);
+    });
+  });
+
+  document.getElementById("btnCloudModal").addEventListener("click", () => {
+    openModal("雲端合併同步 & JSON 離線備份", (card) => {
+      const user = getCurrentUser();
+      const info = document.createElement("div");
+      info.textContent = user ? "已登入：" + (user.email || user.uid) : "目前為本機離線模式（填入 firebase-config.js 即啟用雲端）";
+      const row = document.createElement("div");
+      row.className = "drawer-row";
+      const loginBtn = document.createElement("button");
+      loginBtn.type = "button"; loginBtn.className = "dock-btn accent"; loginBtn.textContent = "Google 登入並合併同步";
+      loginBtn.addEventListener("click", async () => {
+        const res = await signInGoogle();
+        if (!res.ok) { toast(res.reason); return; }
+        const sr = await syncWithCloud(engine);
+        toast(sr.ok ? "雲端合併完成" : sr.reason);
+        closeModal();
+      });
+      const expBtn = document.createElement("button");
+      expBtn.type = "button"; expBtn.className = "chip-btn"; expBtn.textContent = "匯出 JSON 備份";
+      expBtn.addEventListener("click", () => {
+        const blob = new Blob([JSON.stringify(engine.exportState(), null, 2)], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "notes-board-backup.json";
+        a.click();
+        toast("已下載備份");
+      });
+      const impBtn = document.createElement("button");
+      impBtn.type = "button"; impBtn.className = "chip-btn"; impBtn.textContent = "匯入 JSON 合併";
+      impBtn.addEventListener("click", () => { els.hiddenJsonInput.value = ""; els.hiddenJsonInput.click(); });
+      row.append(loginBtn, expBtn, impBtn);
+      card.append(info, row);
+    });
+  });
+
+  els.hiddenFileInput.addEventListener("change", () => {
+    if (els.hiddenFileInput.files && els.hiddenFileInput.files.length) {
+      ingestFiles(els.hiddenFileInput.files, pendingStackNodeId);
+    }
+    pendingStackNodeId = null;
+  });
+
+  els.hiddenJsonInput.addEventListener("change", async () => {
+    const f = els.hiddenJsonInput.files && els.hiddenJsonInput.files[0];
+    if (!f) return;
+    try {
+      engine.importState(JSON.parse(await f.text()));
+      closeModal();
+      toast("已合併備份");
+    } catch (_) { toast("JSON 格式錯誤"); }
+  });
+
+  els.minimapBox.addEventListener("click", (e) => {
+    if (!view.minimapBounds) return;
+    const r = els.minimapBox.getBoundingClientRect();
+    const wx = (e.clientX - r.left) / view.minimapBounds.scale + view.minimapBounds.minX;
+    const wy = (e.clientY - r.top) / view.minimapBounds.scale + view.minimapBounds.minY;
+    canvas.panToWorld(wx, wy);
+  });
+
+  els.searchInput.addEventListener("input", () => {
+    const q = els.searchInput.value.trim();
+    if (!q) { els.searchResults.classList.add("hidden"); return; }
+    const hits = engine.searchNodes(q);
+    els.searchResults.replaceChildren();
+    for (const n of hits.slice(0, 8)) {
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.className = "search-row";
+      btn.textContent = n.title;
+      btn.addEventListener("click", () => {
+        els.searchResults.classList.add("hidden");
+        canvas.panToWorld(n.x + (n.w || 220) / 2, n.y + (n.h || 112) / 2);
+        engine.ui.activeNodeId = n.id;
+        view.renderAll();
+      });
+      els.searchResults.appendChild(btn);
+    }
+    els.searchResults.classList.toggle("hidden", !hits.length);
+  });
+
+  window.addEventListener("paste", (e) => {
+    if (document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
+    const cd = e.clipboardData;
+    if (!cd) return;
+    if (cd.files && cd.files.length) {
+      e.preventDefault();
+      ingestFiles(cd.files, null);
+      return;
+    }
+    const txt = cd.getData("text/plain").trim();
+    if (txt) {
+      e.preventDefault();
+      const pt = getViewportCenter();
+      engine.addNode({ title: txt.slice(0, 18), x: Math.round(pt.x), y: Math.round(pt.y), item: { type: "text", name: "貼上筆記", text: txt } });
+      toast("已秒貼筆記");
+    }
+  });
+
+  els.stage.addEventListener("dragover", (e) => e.preventDefault());
+  els.stage.addEventListener("drop", (e) => {
+    e.preventDefault();
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) ingestFiles(e.dataTransfer.files, null);
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); engine.undo(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); engine.redo(); }
+    if (e.key === "Delete" && engine.ui.selectedNodeIds.size) engine.deleteNodes([...engine.ui.selectedNodeIds]);
+  });
+}
+
+engine.subscribe((reason) => {
+  saveLocalState(engine.exportState());
+  syncToolbarState();
+  if (reason === "board") canvas.applyViewport();
+  view.renderAll();
+});
+
+initIconsAndBindings();
+applyUiMode(localStorage.getItem("notes_ui_mode") || "tablet");
+applyTheme(localStorage.getItem("notes_theme") || "paper");
+syncToolbarState();
+view.renderAll();
+
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
+}

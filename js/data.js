@@ -1,0 +1,164 @@
+export const SCHEMA_VER = 1;
+export const DEFAULT_SUBJECTS = ['CHIN', 'ENG', 'MATH'];
+
+export function uid(prefix = 'id') {
+  return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+}
+
+export function cloneData(obj) {
+  return JSON.parse(JSON.stringify(obj));
+}
+
+export function createEmptyBoard(id, name, now = Date.now()) {
+  return {
+    id,
+    name,
+    updatedAt: now,
+    deletedAt: 0,
+    viewport: { x: 80, y: 80, scale: 1 },
+    nodes: {},
+    edges: {},
+    frames: {}
+  };
+}
+
+export function createInitialState(now = Date.now()) {
+  const boards = {};
+  for (const sub of DEFAULT_SUBJECTS) {
+    boards[sub] = createEmptyBoard(sub, sub, now);
+  }
+  const n1 = {
+    id: 'n_demo_1', title: '文言文核心實詞', x: 80, y: 120, w: 220, h: 112,
+    mastery: 'yellow', frameId: null, updatedAt: now, deletedAt: 0,
+    items: [{
+      id: 'it_demo_1', type: 'text', name: '實詞筆記',
+      text: '「顧」可解作 {{回頭看}} 或 {{拜訪}}；「走」古義係 {{跑}}。',
+      blobId: '', cloudUrl: '', mime: 'text/plain', masks: []
+    }]
+  };
+  const n2 = {
+    id: 'n_demo_2', title: '課堂重點疊檔', x: 380, y: 70, w: 220, h: 118,
+    mastery: 'red', frameId: null, updatedAt: now, deletedAt: 0,
+    items: [
+      {
+        id: 'it_demo_2a', type: 'text', name: '修辭重點',
+        text: '借代同借喻分別：借代靠 {{相關性}}，借喻靠 {{相似性}}。',
+        blobId: '', cloudUrl: '', mime: 'text/plain', masks: []
+      },
+      {
+        id: 'it_demo_2b', type: 'pdf', name: '歷屆例題.pdf',
+        text: '可按右上角 + 號繼續疊加相片、PDF 或 Word。',
+        blobId: '', cloudUrl: '', mime: 'application/pdf', masks: []
+      }
+    ]
+  };
+  const e1 = {
+    id: 'e_demo_1', from: 'n_demo_1', to: 'n_demo_2', label: '例題對比', updatedAt: now, deletedAt: 0
+  };
+  boards.CHIN.nodes[n1.id] = n1;
+  boards.CHIN.nodes[n2.id] = n2;
+  boards.CHIN.edges[e1.id] = e1;
+  return {
+    schemaVer: SCHEMA_VER,
+    activeBoardId: 'CHIN',
+    boards
+  };
+}
+
+export function sanitizeCloudUrl(url) {
+  const s = String(url || '').trim();
+  if (!s || !/^https:\/\//i.test(s)) return "";
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" ? u.href : "";
+  } catch (_) {
+    return "";
+  }
+}
+
+export function stripBinaryForCloud(board) {
+  const copy = cloneData(board);
+  const nodes = copy.nodes || {};
+  for (const nid of Object.keys(nodes)) {
+    const items = nodes[nid].items || [];
+    for (const it of items) {
+      it.cloudUrl = sanitizeCloudUrl(it.cloudUrl);
+      if (it.rawBase64) delete it.rawBase64;
+    }
+  }
+  return copy;
+}
+
+function mergeRecordMap(localMap = {}, remoteMap = {}) {
+  const out = {};
+  const keys = new Set([...Object.keys(localMap), ...Object.keys(remoteMap)]);
+  for (const k of keys) {
+    const a = localMap[k];
+    const b = remoteMap[k];
+    if (!a) { out[k] = cloneData(b); continue; }
+    if (!b) { out[k] = cloneData(a); continue; }
+    const ta = Math.max(Number(a.updatedAt) || 0, Number(a.deletedAt) || 0);
+    const tb = Math.max(Number(b.updatedAt) || 0, Number(b.deletedAt) || 0);
+    out[k] = tb > ta ? cloneData(b) : cloneData(a);
+  }
+  return out;
+}
+
+export function mergeBoard(localB, remoteB) {
+  if (!localB) return cloneData(remoteB);
+  if (!remoteB) return cloneData(localB);
+  const la = Number(localB.updatedAt) || 0;
+  const ra = Number(remoteB.updatedAt) || 0;
+  const newer = ra > la ? remoteB : localB;
+  return {
+    id: localB.id || remoteB.id,
+    name: newer.name,
+    updatedAt: Math.max(la, ra),
+    deletedAt: Math.max(Number(localB.deletedAt) || 0, Number(remoteB.deletedAt) || 0),
+    viewport: cloneData(localB.viewport || remoteB.viewport || { x: 80, y: 80, scale: 1 }),
+    nodes: mergeRecordMap(localB.nodes, remoteB.nodes),
+    edges: mergeRecordMap(localB.edges, remoteB.edges),
+    frames: mergeRecordMap(localB.frames, remoteB.frames)
+  };
+}
+
+export function mergeAllBoards(localState, remoteBoards) {
+  const next = cloneData(localState);
+  if (!next.boards) next.boards = {};
+  const rMap = remoteBoards || {};
+  const ids = new Set([...Object.keys(next.boards), ...Object.keys(rMap)]);
+  for (const bid of ids) {
+    next.boards[bid] = mergeBoard(next.boards[bid], rMap[bid]);
+  }
+  if (!next.boards[next.activeBoardId] || next.boards[next.activeBoardId].deletedAt) {
+    const live = Object.values(next.boards).find((b) => !b.deletedAt);
+    next.activeBoardId = live ? live.id : 'CHIN';
+  }
+  return next;
+}
+
+export function validateBackupPayload(raw) {
+  if (!raw || typeof raw !== 'object' || !raw.boards || typeof raw.boards !== 'object') {
+    throw new Error('無效嘅備份 JSON 結構');
+  }
+  const clean = { schemaVer: SCHEMA_VER, activeBoardId: String(raw.activeBoardId || ""), boards: {} };
+  for (const [bid, b] of Object.entries(raw.boards)) {
+    if (!b || typeof b !== 'object') continue;
+    clean.boards[bid] = {
+      id: String(b.id || bid),
+      name: String(b.name || bid).slice(0, 32),
+      updatedAt: Number(b.updatedAt) || Date.now(),
+      deletedAt: Number(b.deletedAt) || 0,
+      viewport: b.viewport && typeof b.viewport === "object" ? {
+        x: Number(b.viewport.x) || 0, y: Number(b.viewport.y) || 0, scale: Number(b.viewport.scale) || 1
+      } : { x: 80, y: 80, scale: 1 },
+      nodes: b.nodes && typeof b.nodes === "object" ? cloneData(b.nodes) : {},
+      edges: b.edges && typeof b.edges === "object" ? cloneData(b.edges) : {},
+      frames: b.frames && typeof b.frames === "object" ? cloneData(b.frames) : {}
+    };
+    clean.boards[bid] = stripBinaryForCloud(clean.boards[bid]);
+  }
+  if (!Object.keys(clean.boards).length) throw new Error("備份無任何科目白板");
+  if (!clean.boards[clean.activeBoardId]) clean.activeBoardId = Object.keys(clean.boards)[0];
+  return clean;
+}

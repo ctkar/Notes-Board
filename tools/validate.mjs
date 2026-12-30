@@ -1,0 +1,87 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import cp from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const errors = [];
+
+function read(rel) {
+  return fs.readFileSync(path.join(root, rel), "utf8").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+}
+
+console.log("Running Notes-Board 5-Channel Release & Security Gate...");
+
+const sw = read("sw.js");
+const verMatch = sw.match(/APP_VER\s*=\s*['"](v\d+)['"]/);
+if (!verMatch) errors.push("sw.js missing APP_VER");
+const APP_VER = verMatch ? verMatch[1] : "";
+if (!sw.includes("notes-' + APP_VER") && !sw.includes("notes-\" + APP_VER")) {
+  errors.push("sw.js CACHE must derive from APP_VER");
+}
+if (!sw.includes("| " + APP_VER + " */")) errors.push("sw.js header version mismatch");
+
+const html = read("index.html");
+const badgeMatch = html.match(/id="appVerBadge">(v\d+)</);
+if (!badgeMatch || badgeMatch[1] !== APP_VER) errors.push("index.html visible badge != " + APP_VER);
+const titleMatch = html.match(/<title>[^<]*(v\d+)[^<]*<\/title>/);
+if (!titleMatch || titleMatch[1] !== APP_VER) errors.push("index.html <title> version != " + APP_VER);
+
+const jsFiles = fs.readdirSync(path.join(root, "js")).filter((f) => f.endsWith(".js")).map((f) => "js/" + f);
+const cssFiles = fs.readdirSync(path.join(root, "css")).filter((f) => f.endsWith(".css")).map((f) => "css/" + f);
+const scanTargets = ["index.html", "sw.js", ...jsFiles, ...cssFiles];
+
+for (const rel of scanTargets) {
+  const src = read(rel);
+  for (const m of src.matchAll(/\?v=(v\d+)/g)) {
+    if (m[1] !== APP_VER) errors.push(rel + " stale query ?v=" + m[1] + " (expected " + APP_VER + ")");
+  }
+}
+
+const coreMatch = sw.match(/const CORE = \[([\s\S]*?)\];/);
+if (!coreMatch) {
+  errors.push("sw.js CORE list missing");
+} else {
+  const coreItems = [...coreMatch[1].matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1]);
+  const coreClean = new Set();
+  for (const item of coreItems) {
+    if (item === "./") continue;
+    const rel = item.replace(/^\.\//, "").split("?")[0];
+    coreClean.add(rel);
+    if (!fs.existsSync(path.join(root, rel))) errors.push("sw.js CORE missing file on disk: " + rel);
+  }
+  for (const asset of [...jsFiles, ...cssFiles]) {
+    if (!coreClean.has(asset)) errors.push("Asset missing from sw.js CORE: " + asset);
+  }
+}
+
+const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+for (const rel of ["index.html", ...jsFiles]) {
+  const src = read(rel);
+  if (emojiRe.test(src)) errors.push("Emoji UI clutter detected in " + rel);
+}
+
+for (const rel of jsFiles) {
+  const src = read(rel);
+  if (/\.innerHTML\b|document\.write\s*\(/.test(src)) errors.push("XSS sink forbidden in " + rel);
+  const chk = cp.spawnSync(process.execPath, ["--input-type=module", "--check"], { input: src, encoding: "utf8" });
+  if (chk.status !== 0) errors.push("ESM syntax error in " + rel + ": " + chk.stderr);
+}
+
+const swChk = cp.spawnSync(process.execPath, ["--input-type=commonjs", "--check"], { input: sw, encoding: "utf8" });
+if (swChk.status !== 0) errors.push("sw.js syntax error: " + swChk.stderr);
+for (const jf of ["manifest.json", "package.json"]) {
+  try { JSON.parse(read(jf)); } catch (e) { errors.push(jf + " invalid JSON: " + e.message); }
+}
+
+const viewSrc = read("js/view.js");
+if (!viewSrc.includes("sanitizeCloudUrl") || !viewSrc.includes("noopener,noreferrer")) {
+  errors.push("js/view.js missing https:// cloudUrl sanitizer or noopener,noreferrer guard");
+}
+
+if (errors.length) {
+  console.error("VALIDATE FAILED (" + errors.length + "):");
+  for (const err of errors) console.error("  [FAIL] " + err);
+  process.exit(1);
+}
+console.log("VALIDATE PASS: APP_VER=" + APP_VER + " | 5-channel parity, 0 emoji, 0 innerHTML, all " + jsFiles.length + " JS modules clean.");

@@ -1,0 +1,5 @@
+_tmp_*.cjs
+_dump_*.txt
+node_modules/
+.DS_Store
+Thumbs.db

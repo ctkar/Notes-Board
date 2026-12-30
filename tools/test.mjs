@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import { createInitialState, mergeAllBoards, sanitizeCloudUrl, stripBinaryForCloud, validateBackupPayload } from '../js/data.js';
+import { NotesEngine, MAX_HISTORY } from '../js/engine.js';
+import { compileBoardMarkdown } from '../js/export.js';
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed++;
+  console.log('  [PASS] ' + name);
+}
+
+console.log('Running Notes-Board Headless Invariant Suite...');
+
+test('1. Subject boards strictly isolated (CHIN vs ENG)', () => {
+  const eng = new NotesEngine(createInitialState(1000));
+  eng.setActiveBoard('ENG');
+  eng.addNode({ title: 'Grammar Tenses', x: 50, y: 50 });
+  assert.equal(eng.getLiveNodes(eng.getBoard('ENG')).length, 1);
+  assert.equal(eng.getLiveNodes(eng.getBoard('CHIN')).length, 2);
+});
+
+test('2. Stacked folder >=2 heterogeneous items conservation', () => {
+  const eng = new NotesEngine(createInitialState(1000));
+  const n = eng.addNode({ title: '物理公式', item: { type: 'text', name: '口訣', text: 'F={{ma}}' } });
+  eng.addItemToNode(n.id, { type: 'photo', name: '黑板相.jpg', blobId: 'b1' });
+  eng.addItemToNode(n.id, { type: 'pdf', name: 'PastPaper.pdf', blobId: 'b2' });
+  assert.equal(eng.getBoard().nodes[n.id].items.length, 3);
+  eng.deleteItem(n.id, eng.getBoard().nodes[n.id].items[2].id);
+  assert.equal(eng.getBoard().nodes[n.id].items.length, 2);
+});
+
+test('3. 20-step Undo/Redo cap & exact state restoration', () => {
+  const eng = new NotesEngine(createInitialState(1000));
+  const startCount = eng.getLiveNodes().length;
+  for (let i = 0; i < MAX_HISTORY + 5; i++) {
+    eng.addNode({ title: 'N' + i, x: i * 10, y: i * 10 });
+  }
+  assert.equal(eng.undoStack.length, MAX_HISTORY);
+  assert.equal(eng.getLiveNodes().length, startCount + MAX_HISTORY + 5);
+  assert.equal(eng.undo(), true);
+  assert.equal(eng.getLiveNodes().length, startCount + MAX_HISTORY + 4);
+  assert.equal(eng.redo(), true);
+  assert.equal(eng.getLiveNodes().length, startCount + MAX_HISTORY + 5);
+});
+
+test('4. Edge label edit & Image Occlusion mask conservation', () => {
+  const eng = new NotesEngine(createInitialState(1000));
+  const e = eng.getLiveEdges()[0];
+  eng.updateEdgeLabel(e.id, '因果推理');
+  assert.equal(eng.getBoard().edges[e.id].label, '因果推理');
+  const n = eng.getLiveNodes()[0];
+  const mk = eng.addImageMask(n.id, n.items[0].id, { x: 0.1, y: 0.2, w: 0.3, h: 0.1 });
+  assert.equal(eng.getBoard().nodes[n.id].items[0].masks.length, 1);
+  eng.removeImageMask(n.id, n.items[0].id, mk.id);
+  assert.equal(eng.getBoard().nodes[n.id].items[0].masks.length, 0);
+});
+
+test('5. AI autoLayoutEdgesOnly untangles positions without altering manual frame grouping', () => {
+  const eng = new NotesEngine(createInitialState(1000));
+  eng.setActiveBoard('MATH');
+  const f = eng.addFrame({ title: '微積分', x: 0, y: 0, w: 400, h: 300 });
+  const a = eng.addNode({ title: '極限', x: 100, y: 100 });
+  const b = eng.addNode({ title: '導數', x: 100, y: 100 });
+  eng.addEdge(a.id, b.id, '推導');
+  assert.equal(eng.getBoard().nodes[a.id].frameId, f.id);
+  assert.equal(eng.getBoard().nodes[b.id].frameId, f.id);
+  eng.autoLayoutEdgesOnly();
+  const na = eng.getBoard().nodes[a.id];
+  const nb = eng.getBoard().nodes[b.id];
+  assert.equal(na.frameId, f.id);
+  assert.equal(nb.frameId, f.id);
+  assert.notEqual(na.x, nb.x);
+});
+
+test('6. Cloud-Local updatedAt union merge never wipes newer local offline notes', () => {
+  const local = createInitialState(1000);
+  const remote = createInitialState(1000);
+  local.boards.CHIN.nodes.n_local = { id: 'n_local', title: '本機新筆記', x: 10, y: 10, w: 200, h: 100, mastery: 'red', frameId: null, updatedAt: 2000, deletedAt: 0, items: [] };
+  remote.boards.CHIN.nodes.n_cloud = { id: 'n_cloud', title: '雲端舊機筆記', x: 20, y: 20, w: 200, h: 100, mastery: 'green', frameId: null, updatedAt: 2500, deletedAt: 0, items: [] };
+  remote.boards.CHIN.nodes.n_demo_1.title = '雲端更新版';
+  remote.boards.CHIN.nodes.n_demo_1.updatedAt = 3000;
+  const merged = mergeAllBoards(local, remote.boards);
+  assert.ok(merged.boards.CHIN.nodes.n_local, 'local note must survive');
+  assert.ok(merged.boards.CHIN.nodes.n_cloud, 'remote note must survive');
+  assert.equal(merged.boards.CHIN.nodes.n_demo_1.title, '雲端更新版');
+});
+
+test('7. stripBinaryForCloud blocks Base64 data URLs from Firestore', () => {
+  const st = createInitialState(1000);
+  st.boards.CHIN.nodes.n_demo_1.items[0].cloudUrl = 'data:image/png;base64,AAA';
+  st.boards.CHIN.nodes.n_demo_2.items[0].cloudUrl = 'https://res.cloudinary.com/demo/image/upload/v1/note.webp';
+  const safe = stripBinaryForCloud(st.boards.CHIN);
+  assert.equal(safe.nodes.n_demo_1.items[0].cloudUrl, '');
+  assert.ok(safe.nodes.n_demo_2.items[0].cloudUrl.startsWith('https://'));
+});
+
+test('8. Gemini Markdown export compiles stacked items + labeled edges', () => {
+  const st = createInitialState(1000);
+  const md = compileBoardMarkdown(st.boards.CHIN);
+  assert.ok(md.includes('文言文核心實詞'));
+  assert.ok(md.includes('歷屆例題.pdf'));
+  assert.ok(md.includes('--[例題對比]-->'));
+  assert.ok(!md.includes('{{'));
+});
+
+test('9. Security: sanitizeCloudUrl & validateBackupPayload block javascript:/data:/http: URLs', () => {
+  assert.equal(sanitizeCloudUrl('javascript:alert(1)'), '');
+  assert.equal(sanitizeCloudUrl('data:text/html,<script>alert(1)</script>'), '');
+  assert.equal(sanitizeCloudUrl('http://insecure.example.com/a.pdf'), '');
+  assert.equal(sanitizeCloudUrl('https://res.cloudinary.com/demo/image/upload/note.webp'), 'https://res.cloudinary.com/demo/image/upload/note.webp');
+  const bad = createInitialState(1000);
+  bad.boards.CHIN.nodes.n_demo_1.items[0].cloudUrl = 'javascript:alert(1)';
+  const clean = validateBackupPayload(bad);
+  assert.equal(clean.boards.CHIN.nodes.n_demo_1.items[0].cloudUrl, '');
+});
+
+console.log('ALL ' + passed + ' TESTS PASSED.');

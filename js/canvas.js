@@ -1,0 +1,437 @@
+const DRAG_THRESHOLD = 5;
+const SNAP_THRESHOLD = 10;
+const MIN_SCALE = 0.2;
+const MAX_SCALE = 4.0;
+
+export class CanvasController {
+  constructor(engine, els, hooks = {}) {
+    this.engine = engine;
+    this.els = els;
+    this.hooks = hooks;
+    this.pointers = new Map();
+    this.pinch = null;
+    this.drag = null;
+    this.pan = null;
+    this.marquee = null;
+    this.frameDrag = null;
+    this.boxSelectMode = false;
+    this.blockClickUntil = 0;
+    this.rafId = 0;
+    this.bindEvents();
+    this.applyViewport();
+  }
+
+  getViewport() {
+    const b = this.engine.getBoard();
+    if (!b.viewport) b.viewport = { x: 80, y: 80, scale: 1 };
+    return b.viewport;
+  }
+
+  screenToWorld(clientX, clientY) {
+    const rect = this.els.stage.getBoundingClientRect();
+    const vp = this.getViewport();
+    return {
+      x: (clientX - rect.left - vp.x) / vp.scale,
+      y: (clientY - rect.top - vp.y) / vp.scale
+    };
+  }
+
+  scheduleRender() {
+    if (this.rafId || document.hidden) return;
+    this.rafId = requestAnimationFrame(() => {
+      this.rafId = 0;
+      this.applyViewport();
+      if (this.hooks.onTransform) this.hooks.onTransform();
+    });
+  }
+
+  applyViewport() {
+    const vp = this.getViewport();
+    this.els.world.style.transform = "translate3d(" + vp.x.toFixed(1) + "px," + vp.y.toFixed(1) + "px,0) scale(" + vp.scale.toFixed(4) + ")";
+    if (this.els.zoomHud) this.els.zoomHud.textContent = Math.round(vp.scale * 100) + "%";
+  }
+
+  hideGuides() {
+    this.els.guideH.classList.add("hidden");
+    this.els.guideV.classList.add("hidden");
+  }
+
+  showGuide(axis, worldCoord) {
+    const vp = this.getViewport();
+    if (axis === "h") {
+      this.els.guideH.style.transform = "translate3d(0," + (worldCoord * vp.scale + vp.y).toFixed(1) + "px,0)";
+      this.els.guideH.classList.remove("hidden");
+    } else {
+      this.els.guideV.style.transform = "translate3d(" + (worldCoord * vp.scale + vp.x).toFixed(1) + "px,0,0)";
+      this.els.guideV.classList.remove("hidden");
+    }
+  }
+
+  cleanDrag() {
+    this.pointers.clear();
+    this.pinch = null;
+    this.drag = null;
+    this.pan = null;
+    this.marquee = null;
+    this.frameDrag = null;
+    this.els.stage.classList.remove("dragging");
+    this.els.marquee.classList.add("hidden");
+    this.hideGuides();
+    if (this.rafId) { cancelAnimationFrame(this.rafId); this.rafId = 0; }
+  }
+
+  zoomAt(factor, clientX, clientY) {
+    const rect = this.els.stage.getBoundingClientRect();
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
+    const vp = this.getViewport();
+    const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, vp.scale * factor));
+    const ratio = nextScale / vp.scale;
+    vp.x = px - (px - vp.x) * ratio;
+    vp.y = py - (py - vp.y) * ratio;
+    vp.scale = nextScale;
+    this.scheduleRender();
+  }
+
+  zoomCenter(factor) {
+    const rect = this.els.stage.getBoundingClientRect();
+    this.zoomAt(factor, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  }
+
+  fitView() {
+    const nodes = this.engine.getLiveNodes();
+    const vp = this.getViewport();
+    if (!nodes.length) {
+      vp.x = 80; vp.y = 80; vp.scale = 1;
+      this.scheduleRender();
+      return;
+    }
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const n of nodes) {
+      minX = Math.min(minX, n.x);
+      minY = Math.min(minY, n.y);
+      maxX = Math.max(maxX, n.x + (n.w || 220));
+      maxY = Math.max(maxY, n.y + (n.h || 112));
+    }
+    const rect = this.els.stage.getBoundingClientRect();
+    const pad = 72;
+    const bw = Math.max(220, maxX - minX);
+    const bh = Math.max(120, maxY - minY);
+    const scale = Math.max(0.35, Math.min(1.25, Math.min((rect.width - pad * 2) / bw, (rect.height - pad * 2) / bh)));
+    vp.scale = scale;
+    vp.x = rect.width / 2 - ((minX + maxX) / 2) * scale;
+    vp.y = rect.height / 2 - ((minY + maxY) / 2) * scale;
+    this.scheduleRender();
+  }
+
+  panToWorld(wx, wy) {
+    const rect = this.els.stage.getBoundingClientRect();
+    const vp = this.getViewport();
+    vp.x = rect.width / 2 - wx * vp.scale;
+    vp.y = rect.height / 2 - wy * vp.scale;
+    this.scheduleRender();
+  }
+
+  computeSnap(movingIds, primaryId, rawX, rawY) {
+    const b = this.engine.getBoard();
+    const me = b.nodes[primaryId];
+    const mw = me.w || 220;
+    const mh = me.h || 112;
+    let snapX = rawX;
+    let snapY = rawY;
+    let guideX = null;
+    let guideY = null;
+    let bestDx = SNAP_THRESHOLD;
+    let bestDy = SNAP_THRESHOLD;
+    for (const o of this.engine.getLiveNodes(b)) {
+      if (movingIds.has(o.id)) continue;
+      const ow = o.w || 220;
+      const oh = o.h || 112;
+      const xPairs = [
+        [rawX, o.x, o.x],
+        [rawX + mw / 2, o.x + ow / 2, o.x + ow / 2],
+        [rawX + mw, o.x + ow, o.x + ow]
+      ];
+      for (const [mVal, oVal, line] of xPairs) {
+        const diff = oVal - mVal;
+        if (Math.abs(diff) < bestDx) { bestDx = Math.abs(diff); snapX = rawX + diff; guideX = line; }
+      }
+      const yPairs = [
+        [rawY, o.y, o.y],
+        [rawY + mh / 2, o.y + oh / 2, o.y + oh / 2],
+        [rawY + mh, o.y + oh, o.y + oh]
+      ];
+      for (const [mVal, oVal, line] of yPairs) {
+        const diff = oVal - mVal;
+        if (Math.abs(diff) < bestDy) { bestDy = Math.abs(diff); snapY = rawY + diff; guideY = line; }
+      }
+    }
+    return { x: snapX, y: snapY, guideX, guideY };
+  }
+
+  bindEvents() {
+    const st = this.els.stage;
+    st.addEventListener("click", (e) => {
+      if (Date.now() < this.blockClickUntil) { e.stopPropagation(); e.preventDefault(); }
+    }, true);
+
+    st.addEventListener("contextmenu", (e) => { e.preventDefault(); });
+    st.addEventListener("gesturestart", (e) => { e.preventDefault(); });
+    st.addEventListener("gesturechange", (e) => { e.preventDefault(); });
+
+    st.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      if (e.ctrlKey || e.metaKey) {
+        const factor = Math.exp(-e.deltaY * 0.008);
+        this.zoomAt(factor, e.clientX, e.clientY);
+      } else {
+        const vp = this.getViewport();
+        vp.x -= e.deltaX;
+        vp.y -= e.deltaY;
+        this.scheduleRender();
+      }
+    }, { passive: false });
+
+    st.addEventListener("pointerdown", (e) => {
+      if (e.button === 2) return;
+      if (e.target.closest("button, input, textarea, .zoom-hud, .minimap-box, .bottom-dock")) return;
+      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (this.pointers.size === 2) {
+        this.drag = null; this.pan = null; this.marquee = null; this.frameDrag = null;
+        this.hideGuides();
+        this.els.marquee.classList.add("hidden");
+        const pts = [...this.pointers.values()];
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const midY = (pts[0].y + pts[1].y) / 2;
+        const vp = this.getViewport();
+        this.pinch = { dist, midX, midY, startScale: vp.scale, startX: vp.x, startY: vp.y };
+        return;
+      }
+
+      const nodeEl = e.target.closest(".node-card");
+      if (nodeEl) {
+        const nodeId = nodeEl.dataset.id;
+        const b = this.engine.getBoard();
+        const ids = this.engine.ui.selectedNodeIds.has(nodeId) ? [...this.engine.ui.selectedNodeIds] : [nodeId];
+        const starts = {};
+        for (const id of ids) {
+          const n = b.nodes[id];
+          if (n) starts[id] = { x: n.x, y: n.y };
+        }
+        this.drag = {
+          pointerId: e.pointerId, nodeId, ids: new Set(ids), starts,
+          startX: e.clientX, startY: e.clientY, moved: false, historyPushed: false
+        };
+        return;
+      }
+
+      const frameHead = e.target.closest(".frame-head");
+      if (frameHead) {
+        const frEl = frameHead.closest(".group-frame");
+        const frameId = frEl && frEl.dataset.id;
+        const b = this.engine.getBoard();
+        const f = b && b.frames[frameId];
+        if (f) {
+          const memberStarts = {};
+          for (const n of this.engine.getLiveNodes(b)) {
+            if (n.frameId === frameId) memberStarts[n.id] = { x: n.x, y: n.y };
+          }
+          this.frameDrag = {
+            pointerId: e.pointerId, frameId, fx: f.x, fy: f.y, memberStarts,
+            startX: e.clientX, startY: e.clientY, moved: false, historyPushed: false
+          };
+          return;
+        }
+      }
+
+      if (e.shiftKey || this.boxSelectMode) {
+        const rect = st.getBoundingClientRect();
+        this.marquee = { pointerId: e.pointerId, x0: e.clientX - rect.left, y0: e.clientY - rect.top, x1: e.clientX - rect.left, y1: e.clientY - rect.top };
+        st.setPointerCapture(e.pointerId);
+        return;
+      }
+
+      const vp = this.getViewport();
+      this.pan = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, vpX: vp.x, vpY: vp.y, moved: false };
+    });
+
+    st.addEventListener("pointermove", (e) => {
+      if (!this.pointers.has(e.pointerId)) return;
+      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (this.pinch && this.pointers.size === 2) {
+        const pts = [...this.pointers.values()];
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const midY = (pts[0].y + pts[1].y) / 2;
+        const rect = st.getBoundingClientRect();
+        const vp = this.getViewport();
+        const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, this.pinch.startScale * (dist / this.pinch.dist)));
+        const ratio = nextScale / this.pinch.startScale;
+        const ox = this.pinch.midX - rect.left;
+        const oy = this.pinch.midY - rect.top;
+        vp.scale = nextScale;
+        vp.x = (midX - rect.left) - (ox - this.pinch.startX) * ratio;
+        vp.y = (midY - rect.top) - (oy - this.pinch.startY) * ratio;
+        this.scheduleRender();
+        return;
+      }
+
+      if (this.drag && this.drag.pointerId === e.pointerId) {
+        const dxScreen = e.clientX - this.drag.startX;
+        const dyScreen = e.clientY - this.drag.startY;
+        if (!this.drag.moved) {
+          if (Math.hypot(dxScreen, dyScreen) < DRAG_THRESHOLD) return;
+          this.drag.moved = true;
+          try { st.setPointerCapture(e.pointerId); } catch (_) {}
+          st.classList.add("dragging");
+          if (!this.drag.historyPushed) { this.engine.pushHistory(); this.drag.historyPushed = true; }
+        }
+        const vp = this.getViewport();
+        let dxW = dxScreen / vp.scale;
+        let dyW = dyScreen / vp.scale;
+        const p0 = this.drag.starts[this.drag.nodeId];
+        this.hideGuides();
+        if (this.engine.ui.magnetOn && !e.altKey) {
+          const snap = this.computeSnap(this.drag.ids, this.drag.nodeId, p0.x + dxW, p0.y + dyW);
+          dxW = snap.x - p0.x;
+          dyW = snap.y - p0.y;
+          if (snap.guideX !== null) this.showGuide("v", snap.guideX);
+          if (snap.guideY !== null) this.showGuide("h", snap.guideY);
+        }
+        const b = this.engine.getBoard();
+        for (const id of this.drag.ids) {
+          const n = b.nodes[id];
+          const s = this.drag.starts[id];
+          if (!n || !s) continue;
+          n.x = Math.round(s.x + dxW);
+          n.y = Math.round(s.y + dyW);
+        }
+        if (this.hooks.onLiveMove) this.hooks.onLiveMove();
+        return;
+      }
+
+      if (this.frameDrag && this.frameDrag.pointerId === e.pointerId) {
+        const dxScreen = e.clientX - this.frameDrag.startX;
+        const dyScreen = e.clientY - this.frameDrag.startY;
+        if (!this.frameDrag.moved) {
+          if (Math.hypot(dxScreen, dyScreen) < DRAG_THRESHOLD) return;
+          this.frameDrag.moved = true;
+          try { st.setPointerCapture(e.pointerId); } catch (_) {}
+          if (!this.frameDrag.historyPushed) { this.engine.pushHistory(); this.frameDrag.historyPushed = true; }
+        }
+        const vp = this.getViewport();
+        const dxW = Math.round(dxScreen / vp.scale);
+        const dyW = Math.round(dyScreen / vp.scale);
+        const b = this.engine.getBoard();
+        const f = b.frames[this.frameDrag.frameId];
+        if (f) { f.x = this.frameDrag.fx + dxW; f.y = this.frameDrag.fy + dyW; }
+        for (const [nid, s] of Object.entries(this.frameDrag.memberStarts)) {
+          if (b.nodes[nid]) { b.nodes[nid].x = s.x + dxW; b.nodes[nid].y = s.y + dyW; }
+        }
+        if (this.hooks.onLiveMove) this.hooks.onLiveMove();
+        return;
+      }
+
+      if (this.marquee && this.marquee.pointerId === e.pointerId) {
+        const rect = st.getBoundingClientRect();
+        this.marquee.x1 = e.clientX - rect.left;
+        this.marquee.y1 = e.clientY - rect.top;
+        const x = Math.min(this.marquee.x0, this.marquee.x1);
+        const y = Math.min(this.marquee.y0, this.marquee.y1);
+        const w = Math.abs(this.marquee.x1 - this.marquee.x0);
+        const h = Math.abs(this.marquee.y1 - this.marquee.y0);
+        this.els.marquee.style.transform = "translate3d(" + x + "px," + y + "px,0)";
+        this.els.marquee.style.width = w + "px";
+        this.els.marquee.style.height = h + "px";
+        this.els.marquee.classList.remove("hidden");
+        return;
+      }
+
+      if (this.pan && this.pan.pointerId === e.pointerId) {
+        const dx = e.clientX - this.pan.startX;
+        const dy = e.clientY - this.pan.startY;
+        if (!this.pan.moved && Math.hypot(dx, dy) >= DRAG_THRESHOLD) {
+          this.pan.moved = true;
+          try { st.setPointerCapture(e.pointerId); } catch (_) {}
+          st.classList.add("dragging");
+        }
+        if (this.pan.moved) {
+          const vp = this.getViewport();
+          vp.x = this.pan.vpX + dx;
+          vp.y = this.pan.vpY + dy;
+          this.scheduleRender();
+        }
+      }
+    });
+
+    const endPointer = (e) => {
+      this.pointers.delete(e.pointerId);
+      if (this.pinch && this.pointers.size < 2) {
+        this.pinch = null;
+        this.blockClickUntil = Date.now() + 280;
+        return;
+      }
+      if (this.drag && this.drag.pointerId === e.pointerId) {
+        const d = this.drag;
+        this.drag = null;
+        st.classList.remove("dragging");
+        this.hideGuides();
+        if (d.moved) {
+          this.blockClickUntil = Date.now() + 280;
+          const posMap = {};
+          const b = this.engine.getBoard();
+          for (const id of d.ids) { if (b.nodes[id]) posMap[id] = { x: b.nodes[id].x, y: b.nodes[id].y }; }
+          this.engine.commitNodePositions(posMap);
+        } else if (this.hooks.onNodeTap) {
+          this.hooks.onNodeTap(d.nodeId, e);
+        }
+        return;
+      }
+      if (this.frameDrag && this.frameDrag.pointerId === e.pointerId) {
+        const fd = this.frameDrag;
+        this.frameDrag = null;
+        if (fd.moved) {
+          this.blockClickUntil = Date.now() + 280;
+          this.engine.touchBoard();
+          this.engine.emit("move");
+        }
+        return;
+      }
+      if (this.marquee && this.marquee.pointerId === e.pointerId) {
+        const mq = this.marquee;
+        this.marquee = null;
+        this.els.marquee.classList.add("hidden");
+        const rect = st.getBoundingClientRect();
+        const a = this.screenToWorld(rect.left + Math.min(mq.x0, mq.x1), rect.top + Math.min(mq.y0, mq.y1));
+        const z = this.screenToWorld(rect.left + Math.max(mq.x0, mq.x1), rect.top + Math.max(mq.y0, mq.y1));
+        this.engine.ui.selectedNodeIds.clear();
+        for (const n of this.engine.getLiveNodes()) {
+          const cx = n.x + (n.w || 220) / 2;
+          const cy = n.y + (n.h || 112) / 2;
+          if (cx >= a.x && cx <= z.x && cy >= a.y && cy <= z.y) this.engine.ui.selectedNodeIds.add(n.id);
+        }
+        this.blockClickUntil = Date.now() + 280;
+        this.engine.emit("select");
+        return;
+      }
+      if (this.pan && this.pan.pointerId === e.pointerId) {
+        const wasMoved = this.pan.moved;
+        this.pan = null;
+        st.classList.remove("dragging");
+        if (wasMoved) {
+          this.blockClickUntil = Date.now() + 280;
+        } else if (this.hooks.onStageTap) {
+          this.hooks.onStageTap();
+        }
+      }
+    };
+
+    st.addEventListener("pointerup", endPointer);
+    st.addEventListener("pointercancel", endPointer);
+    window.addEventListener("blur", () => this.cleanDrag());
+    document.addEventListener("visibilitychange", () => { if (document.hidden) this.cleanDrag(); });
+  }
+}
