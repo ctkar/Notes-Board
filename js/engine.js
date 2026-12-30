@@ -1,4 +1,4 @@
-import { cloneData, createEmptyBoard, createInitialState, mergeAllBoards, uid, validateBackupPayload } from './data.js?v=v2';
+import { cloneData, createEmptyBoard, createInitialState, mergeAllBoards, sanitizeColor, sanitizeEdgeProps, uid, validateBackupPayload } from './data.js?v=v3';
 
 export const MAX_HISTORY = 20;
 
@@ -135,6 +135,7 @@ export class NotesEngine {
       w: Number.isFinite(opts.w) ? opts.w : 220,
       h: Number.isFinite(opts.h) ? opts.h : 112,
       mastery: opts.mastery || "none",
+      color: opts.color ? sanitizeColor(opts.color, "") : "",
       frameId: opts.frameId || null,
       updatedAt: now,
       deletedAt: 0,
@@ -178,6 +179,7 @@ export class NotesEngine {
     if (patch.mastery !== undefined) n.mastery = patch.mastery;
     if (Number.isFinite(patch.x)) n.x = patch.x;
     if (Number.isFinite(patch.y)) n.y = patch.y;
+    if (patch.color !== undefined) n.color = sanitizeColor(patch.color, "");
     if (patch.frameId !== undefined) n.frameId = patch.frameId;
     n.updatedAt = Date.now();
     this.touchBoard(b);
@@ -287,7 +289,7 @@ export class NotesEngine {
     return true;
   }
 
-  addEdge(from, to, label = "") {
+  addEdge(from, to, label = "", opts = {}) {
     const b = this.getBoard();
     if (!b || !from || !to || from === to) return null;
     if (!b.nodes[from] || !b.nodes[to] || b.nodes[from].deletedAt || b.nodes[to].deletedAt) return null;
@@ -295,23 +297,42 @@ export class NotesEngine {
     if (dup) return dup;
     this.pushHistory();
     const now = Date.now();
-    const edge = { id: uid("e"), from, to, label: String(label || "").slice(0, 20), updatedAt: now, deletedAt: 0 };
+    const ep = sanitizeEdgeProps(opts);
+    const edge = {
+      id: uid("e"), from, to, label: String(label || "").trim().slice(0, 20),
+      style: ep.style, dash: ep.dash, arrow: ep.arrow, color: ep.color,
+      updatedAt: now, deletedAt: 0
+    };
     b.edges[edge.id] = edge;
     this.touchBoard(b);
     this.emit("edge");
     return edge;
   }
 
-  updateEdgeLabel(edgeId, label) {
+  updateEdge(edgeId, patch = {}, recordHistory = true) {
     const b = this.getBoard();
     const e = b && b.edges[edgeId];
     if (!e || e.deletedAt) return false;
-    this.pushHistory();
-    e.label = String(label || "").trim().slice(0, 20);
+    if (recordHistory) this.pushHistory();
+    if (patch.label !== undefined) e.label = String(patch.label || "").trim().slice(0, 20);
+    const nextProps = sanitizeEdgeProps({
+      style: patch.style !== undefined ? patch.style : e.style,
+      dash: patch.dash !== undefined ? patch.dash : e.dash,
+      arrow: patch.arrow !== undefined ? patch.arrow : e.arrow,
+      color: patch.color !== undefined ? patch.color : e.color
+    });
+    e.style = nextProps.style;
+    e.dash = nextProps.dash;
+    e.arrow = nextProps.arrow;
+    e.color = nextProps.color;
     e.updatedAt = Date.now();
     this.touchBoard(b);
     this.emit("edge");
     return true;
+  }
+
+  updateEdgeLabel(edgeId, label) {
+    return this.updateEdge(edgeId, { label }, true);
   }
 
   deleteEdge(edgeId) {
@@ -334,11 +355,14 @@ export class NotesEngine {
     const now = Date.now();
     const f = {
       id: uid("fr"),
-      title: String(opts.title || "單元分區").slice(0, 24),
-      x: Number.isFinite(opts.x) ? opts.x : 60,
-      y: Number.isFinite(opts.y) ? opts.y : 60,
-      w: Number.isFinite(opts.w) ? opts.w : 520,
-      h: Number.isFinite(opts.h) ? opts.h : 340,
+      title: String(opts.title || "單元分區").trim().slice(0, 24) || "單元分區",
+      color: sanitizeColor(opts.color, "slate"),
+      locked: Boolean(opts.locked),
+      moveMembers: opts.moveMembers !== false,
+      x: Number.isFinite(opts.x) ? Math.round(opts.x) : 60,
+      y: Number.isFinite(opts.y) ? Math.round(opts.y) : 60,
+      w: Math.max(220, Number.isFinite(opts.w) ? Math.round(opts.w) : 520),
+      h: Math.max(140, Number.isFinite(opts.h) ? Math.round(opts.h) : 340),
       updatedAt: now,
       deletedAt: 0
     };
@@ -347,6 +371,32 @@ export class NotesEngine {
     this.touchBoard(b);
     this.emit("frame");
     return f;
+  }
+
+  updateFrame(frameId, patch = {}, recordHistory = true) {
+    const b = this.getBoard();
+    const f = b && b.frames[frameId];
+    if (!f || f.deletedAt) return false;
+    if (recordHistory) this.pushHistory();
+    if (patch.title !== undefined) {
+      const t = String(patch.title || "").trim().slice(0, 24);
+      if (t) f.title = t;
+    }
+    if (patch.color !== undefined) f.color = sanitizeColor(patch.color, "slate");
+    if (patch.locked !== undefined) f.locked = Boolean(patch.locked);
+    if (patch.moveMembers !== undefined) f.moveMembers = Boolean(patch.moveMembers);
+    let geoChanged = false;
+    if (Number.isFinite(patch.x)) { f.x = Math.round(patch.x); geoChanged = true; }
+    if (Number.isFinite(patch.y)) { f.y = Math.round(patch.y); geoChanged = true; }
+    if (Number.isFinite(patch.w)) { f.w = Math.max(220, Math.round(patch.w)); geoChanged = true; }
+    if (Number.isFinite(patch.h)) { f.h = Math.max(140, Math.round(patch.h)); geoChanged = true; }
+    if (geoChanged && patch.resyncNodes !== false) {
+      for (const n of this.getLiveNodes(b)) this.syncSingleNodeFrame(b, n);
+    }
+    f.updatedAt = Date.now();
+    this.touchBoard(b);
+    this.emit("frame");
+    return true;
   }
 
   syncSingleNodeFrame(board, node) {
@@ -362,17 +412,21 @@ export class NotesEngine {
   moveFrameWithNodes(frameId, dx, dy) {
     const b = this.getBoard();
     const f = b && b.frames[frameId];
-    if (!f || f.deletedAt) return;
+    if (!f || f.deletedAt || f.locked) return;
     const now = Date.now();
     f.x = Math.round(f.x + dx);
     f.y = Math.round(f.y + dy);
     f.updatedAt = now;
-    for (const n of this.getLiveNodes(b)) {
-      if (n.frameId === frameId) {
-        n.x = Math.round(n.x + dx);
-        n.y = Math.round(n.y + dy);
-        n.updatedAt = now;
+    if (f.moveMembers !== false) {
+      for (const n of this.getLiveNodes(b)) {
+        if (n.frameId === frameId) {
+          n.x = Math.round(n.x + dx);
+          n.y = Math.round(n.y + dy);
+          n.updatedAt = now;
+        }
       }
+    } else {
+      for (const n of this.getLiveNodes(b)) this.syncSingleNodeFrame(b, n);
     }
     this.touchBoard(b);
     this.emit("move");

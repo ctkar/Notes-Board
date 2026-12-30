@@ -14,9 +14,11 @@ export class CanvasController {
     this.pan = null;
     this.marquee = null;
     this.frameDrag = null;
+    this.frameResize = null;
     this.boxSelectMode = false;
     this.blockClickUntil = 0;
     this.rafId = 0;
+    this.liveRafId = 0;
     this.bindEvents();
     this.applyViewport();
   }
@@ -43,6 +45,21 @@ export class CanvasController {
       this.applyViewport();
       if (this.hooks.onTransform) this.hooks.onTransform();
     });
+  }
+
+  scheduleLiveMove() {
+    if (this.liveRafId || document.hidden) return;
+    this.liveRafId = requestAnimationFrame(() => {
+      this.liveRafId = 0;
+      if (this.hooks.onLiveMove) this.hooks.onLiveMove();
+    });
+  }
+
+  flushLiveMove() {
+    if (this.liveRafId) {
+      cancelAnimationFrame(this.liveRafId);
+      this.liveRafId = 0;
+    }
   }
 
   applyViewport() {
@@ -74,10 +91,13 @@ export class CanvasController {
     this.pan = null;
     this.marquee = null;
     this.frameDrag = null;
+    this.frameResize = null;
     this.els.stage.classList.remove("dragging");
+    for (const el of this.els.stage.querySelectorAll(".group-frame.resizing")) el.classList.remove("resizing");
     this.els.marquee.classList.add("hidden");
     this.hideGuides();
     if (this.rafId) { cancelAnimationFrame(this.rafId); this.rafId = 0; }
+    this.flushLiveMove();
   }
 
   zoomAt(factor, clientX, clientY) {
@@ -198,7 +218,7 @@ export class CanvasController {
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
       if (this.pointers.size === 2) {
-        this.drag = null; this.pan = null; this.marquee = null; this.frameDrag = null;
+        this.drag = null; this.pan = null; this.marquee = null; this.frameDrag = null; this.frameResize = null;
         this.hideGuides();
         this.els.marquee.classList.add("hidden");
         const pts = [...this.pointers.values()];
@@ -227,19 +247,39 @@ export class CanvasController {
         return;
       }
 
+      const resizeHandle = e.target.closest(".frame-resize-handle");
+      if (resizeHandle) {
+        const frEl = resizeHandle.closest(".group-frame");
+        const frameId = frEl && frEl.dataset.id;
+        const b = this.engine.getBoard();
+        const f = b && b.frames[frameId];
+        if (f && !f.deletedAt && !f.locked) {
+          this.frameResize = {
+            pointerId: e.pointerId, frameId, dir: resizeHandle.dataset.dir || "se",
+            frEl, fx: f.x, fy: f.y, fw: Math.max(220, f.w || 520), fh: Math.max(140, f.h || 340),
+            startX: e.clientX, startY: e.clientY, moved: false, historyPushed: false
+          };
+          try { st.setPointerCapture(e.pointerId); } catch (_) {}
+          return;
+        }
+      }
+
       const frameHead = e.target.closest(".frame-head");
       if (frameHead) {
         const frEl = frameHead.closest(".group-frame");
         const frameId = frEl && frEl.dataset.id;
         const b = this.engine.getBoard();
         const f = b && b.frames[frameId];
-        if (f) {
+        if (f && !f.deletedAt && !f.locked) {
+          const moveMembers = f.moveMembers !== false;
           const memberStarts = {};
-          for (const n of this.engine.getLiveNodes(b)) {
-            if (n.frameId === frameId) memberStarts[n.id] = { x: n.x, y: n.y };
+          if (moveMembers) {
+            for (const n of this.engine.getLiveNodes(b)) {
+              if (n.frameId === frameId) memberStarts[n.id] = { x: n.x, y: n.y };
+            }
           }
           this.frameDrag = {
-            pointerId: e.pointerId, frameId, fx: f.x, fy: f.y, memberStarts,
+            pointerId: e.pointerId, frameId, fx: f.x, fy: f.y, memberStarts, moveMembers,
             startX: e.clientX, startY: e.clientY, moved: false, historyPushed: false
           };
           return;
@@ -309,7 +349,43 @@ export class CanvasController {
           n.x = Math.round(s.x + dxW);
           n.y = Math.round(s.y + dyW);
         }
-        if (this.hooks.onLiveMove) this.hooks.onLiveMove();
+        this.scheduleLiveMove();
+        return;
+      }
+
+      if (this.frameResize && this.frameResize.pointerId === e.pointerId) {
+        const fr = this.frameResize;
+        const dxScreen = e.clientX - fr.startX;
+        const dyScreen = e.clientY - fr.startY;
+        if (!fr.moved) {
+          if (Math.hypot(dxScreen, dyScreen) < DRAG_THRESHOLD) return;
+          fr.moved = true;
+          if (fr.frEl) fr.frEl.classList.add("resizing");
+          if (!fr.historyPushed) { this.engine.pushHistory(); fr.historyPushed = true; }
+        }
+        const vp = this.getViewport();
+        const dxW = Math.round(dxScreen / vp.scale);
+        const dyW = Math.round(dyScreen / vp.scale);
+        const b = this.engine.getBoard();
+        const f = b && b.frames[fr.frameId];
+        if (!f) return;
+        const minW = 220;
+        const minH = 140;
+        let nx = fr.fx, ny = fr.fy, nw = fr.fw, nh = fr.fh;
+        if (fr.dir.includes("e")) nw = Math.max(minW, fr.fw + dxW);
+        if (fr.dir.includes("s")) nh = Math.max(minH, fr.fh + dyW);
+        if (fr.dir.includes("w")) {
+          const rawW = fr.fw - dxW;
+          if (rawW >= minW) { nx = fr.fx + dxW; nw = rawW; }
+          else { nx = fr.fx + (fr.fw - minW); nw = minW; }
+        }
+        if (fr.dir.includes("n")) {
+          const rawH = fr.fh - dyW;
+          if (rawH >= minH) { ny = fr.fy + dyW; nh = rawH; }
+          else { ny = fr.fy + (fr.fh - minH); nh = minH; }
+        }
+        f.x = nx; f.y = ny; f.w = nw; f.h = nh;
+        this.scheduleLiveMove();
         return;
       }
 
@@ -331,7 +407,7 @@ export class CanvasController {
         for (const [nid, s] of Object.entries(this.frameDrag.memberStarts)) {
           if (b.nodes[nid]) { b.nodes[nid].x = s.x + dxW; b.nodes[nid].y = s.y + dyW; }
         }
-        if (this.hooks.onLiveMove) this.hooks.onLiveMove();
+        this.scheduleLiveMove();
         return;
       }
 
@@ -377,6 +453,7 @@ export class CanvasController {
       if (this.drag && this.drag.pointerId === e.pointerId) {
         const d = this.drag;
         this.drag = null;
+        this.flushLiveMove();
         st.classList.remove("dragging");
         this.hideGuides();
         if (d.moved) {
@@ -390,13 +467,33 @@ export class CanvasController {
         }
         return;
       }
+      if (this.frameResize && this.frameResize.pointerId === e.pointerId) {
+        const fr = this.frameResize;
+        this.frameResize = null;
+        this.flushLiveMove();
+        if (fr.frEl) fr.frEl.classList.remove("resizing");
+        if (fr.moved) {
+          this.blockClickUntil = Date.now() + 280;
+          const b = this.engine.getBoard();
+          const f = b && b.frames[fr.frameId];
+          if (f) this.engine.updateFrame(fr.frameId, { x: f.x, y: f.y, w: f.w, h: f.h, resyncNodes: true }, false);
+        }
+        return;
+      }
       if (this.frameDrag && this.frameDrag.pointerId === e.pointerId) {
         const fd = this.frameDrag;
         this.frameDrag = null;
+        this.flushLiveMove();
         if (fd.moved) {
           this.blockClickUntil = Date.now() + 280;
-          this.engine.touchBoard();
-          this.engine.emit("move");
+          const b = this.engine.getBoard();
+          const f = b && b.frames[fd.frameId];
+          if (!fd.moveMembers && f) {
+            this.engine.updateFrame(fd.frameId, { x: f.x, y: f.y, resyncNodes: true }, false);
+          } else {
+            this.engine.touchBoard();
+            this.engine.emit("move");
+          }
         }
         return;
       }

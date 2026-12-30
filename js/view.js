@@ -1,5 +1,5 @@
-import { getBlob } from './idb.js?v=v2';
-import { sanitizeCloudUrl } from './data.js?v=v2';
+import { getBlob } from './idb.js?v=v3';
+import { SEMANTIC_COLORS, sanitizeCloudUrl, sanitizeEdgeProps } from './data.js?v=v3';
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -27,7 +27,10 @@ const ICON_PATHS = {
   pdf: [["path", { d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" }], ["polyline", { points: "14 2 14 8 20 8" }]],
   close: [["line", { x1: 18, y1: 6, x2: 6, y2: 18 }], ["line", { x1: 6, y1: 6, x2: 18, y2: 18 }]],
   trash: [["polyline", { points: "3 6 5 6 21 6" }], ["path", { d: "M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" }]],
-  focus: [["circle", { cx: 12, cy: 12, r: 3 }], ["path", { d: "M12 2v3M12 19v3M2 12h3M19 12h3" }]]
+  focus: [["circle", { cx: 12, cy: 12, r: 3 }], ["path", { d: "M12 2v3M12 19v3M2 12h3M19 12h3" }]],
+  lock: [["rect", { x: 4, y: 11, width: 16, height: 10, rx: 2 }], ["path", { d: "M8 11V7a4 4 0 0 1 8 0v4" }]],
+  unlock: [["rect", { x: 4, y: 11, width: 16, height: 10, rx: 2 }], ["path", { d: "M8 11V7a4 4 0 0 1 7.7-1.5" }]],
+  edit: [["path", { d: "M12 20h9" }], ["path", { d: "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" }]]
 };
 
 export function makeIcon(name, size = 17) {
@@ -57,6 +60,85 @@ export function setBtnContent(btn, iconName, label) {
     sp.textContent = label;
     btn.appendChild(sp);
   }
+}
+
+const COLOR_LABELS = { slate: '岩灰', blue: '靛藍', purple: '煙紫', rose: '莓紅', amber: '琥珀', sage: '苔綠' };
+const NODE_SUB_LABELS = { text: 'NOTE', photo: 'PHOTO', pdf: 'PDF', word: 'DOC' };
+
+function computeEdgeGeometry(a, z, style) {
+  const aw = a.w || 224, ah = a.h || 112;
+  const zw = z.w || 224, zh = z.h || 112;
+  const acx = a.x + aw / 2, acy = a.y + ah / 2;
+  const zcx = z.x + zw / 2, zcy = z.y + zh / 2;
+  const dx = zcx - acx, dy = zcy - acy;
+  let x1, y1, x2, y2, dir;
+  if (Math.abs(dx) >= Math.abs(dy) * 0.85) {
+    dir = "h";
+    if (dx >= 0) { x1 = a.x + aw; y1 = acy; x2 = z.x; y2 = zcy; }
+    else { x1 = a.x; y1 = acy; x2 = z.x + zw; y2 = zcy; }
+  } else {
+    dir = "v";
+    if (dy >= 0) { x1 = acx; y1 = a.y + ah; x2 = zcx; y2 = z.y; }
+    else { x1 = acx; y1 = a.y; x2 = zcx; y2 = z.y + zh; }
+  }
+  let d, mx, my, endAngle, startAngle;
+  if (style === "straight") {
+    d = "M " + x1.toFixed(1) + " " + y1.toFixed(1) + " L " + x2.toFixed(1) + " " + y2.toFixed(1);
+    mx = (x1 + x2) / 2; my = (y1 + y2) / 2;
+    endAngle = Math.atan2(y2 - y1, x2 - x1);
+    startAngle = Math.atan2(y1 - y2, x1 - x2);
+  } else if (style === "elbow") {
+    if (dir === "h") {
+      const midX = (x1 + x2) / 2;
+      d = "M " + x1.toFixed(1) + " " + y1.toFixed(1) + " L " + midX.toFixed(1) + " " + y1.toFixed(1) + " L " + midX.toFixed(1) + " " + y2.toFixed(1) + " L " + x2.toFixed(1) + " " + y2.toFixed(1);
+      mx = midX; my = (y1 + y2) / 2;
+      endAngle = x2 >= midX ? 0 : Math.PI;
+      startAngle = x1 >= midX ? 0 : Math.PI;
+    } else {
+      const midY = (y1 + y2) / 2;
+      d = "M " + x1.toFixed(1) + " " + y1.toFixed(1) + " L " + x1.toFixed(1) + " " + midY.toFixed(1) + " L " + x2.toFixed(1) + " " + midY.toFixed(1) + " L " + x2.toFixed(1) + " " + y2.toFixed(1);
+      mx = (x1 + x2) / 2; my = midY;
+      endAngle = y2 >= midY ? Math.PI / 2 : -Math.PI / 2;
+      startAngle = y1 >= midY ? Math.PI / 2 : -Math.PI / 2;
+    }
+  } else {
+    if (dir === "h") {
+      const sign = dx >= 0 ? 1 : -1;
+      const off = Math.max(44, Math.abs(x2 - x1) * 0.48);
+      const c1x = x1 + sign * off, c1y = y1;
+      const c2x = x2 - sign * off, c2y = y2;
+      d = "M " + x1.toFixed(1) + " " + y1.toFixed(1) + " C " + c1x.toFixed(1) + " " + c1y.toFixed(1) + ", " + c2x.toFixed(1) + " " + c2y.toFixed(1) + ", " + x2.toFixed(1) + " " + y2.toFixed(1);
+      mx = 0.125 * x1 + 0.375 * c1x + 0.375 * c2x + 0.125 * x2;
+      my = 0.125 * y1 + 0.375 * c1y + 0.375 * c2y + 0.125 * y2;
+      endAngle = Math.atan2(y2 - c2y, x2 - c2x);
+      startAngle = Math.atan2(y1 - c1y, x1 - c1x);
+    } else {
+      const sign = dy >= 0 ? 1 : -1;
+      const off = Math.max(44, Math.abs(y2 - y1) * 0.48);
+      const c1x = x1, c1y = y1 + sign * off;
+      const c2x = x2, c2y = y2 - sign * off;
+      d = "M " + x1.toFixed(1) + " " + y1.toFixed(1) + " C " + c1x.toFixed(1) + " " + c1y.toFixed(1) + ", " + c2x.toFixed(1) + " " + c2y.toFixed(1) + ", " + x2.toFixed(1) + " " + y2.toFixed(1);
+      mx = 0.125 * x1 + 0.375 * c1x + 0.375 * c2x + 0.125 * x2;
+      my = 0.125 * y1 + 0.375 * c1y + 0.375 * c2y + 0.125 * y2;
+      endAngle = Math.atan2(y2 - c2y, x2 - c2x);
+      startAngle = Math.atan2(y1 - c1y, x1 - c1x);
+    }
+  }
+  return { d, x1, y1, x2, y2, mx, my, endAngle, startAngle };
+}
+
+function arrowPathD(x, y, angle, size = 9) {
+  const a1 = angle + Math.PI - 0.48;
+  const a2 = angle + Math.PI + 0.48;
+  return "M " + (x + Math.cos(a1) * size).toFixed(1) + " " + (y + Math.sin(a1) * size).toFixed(1) +
+         " L " + x.toFixed(1) + " " + y.toFixed(1) +
+         " L " + (x + Math.cos(a2) * size).toFixed(1) + " " + (y + Math.sin(a2) * size).toFixed(1);
+}
+
+function estimateLabelWidth(str) {
+  let w = 0;
+  for (const ch of str) w += ch.charCodeAt(0) > 127 ? 12.2 : 7.4;
+  return Math.max(28, Math.ceil(w + 18));
 }
 
 export class WhiteboardView {
@@ -100,7 +182,11 @@ export class WhiteboardView {
     }
     for (const el of this.els.framesLayer.children) {
       const f = b.frames[el.dataset.id];
-      if (f) el.style.transform = "translate3d(" + f.x + "px," + f.y + "px,0)";
+      if (f) {
+        el.style.transform = "translate3d(" + f.x + "px," + f.y + "px,0)";
+        el.style.width = f.w + "px";
+        el.style.height = f.h + "px";
+      }
     }
     this.renderEdges();
     this.renderMinimap();
@@ -155,20 +241,52 @@ export class WhiteboardView {
         head.className = "frame-head";
         const title = document.createElement("span");
         title.className = "frame-title";
-        const del = document.createElement("button");
-        del.type = "button";
-        del.className = "frame-del-btn";
-        del.setAttribute("aria-label", "刪除分區框");
-        del.appendChild(makeIcon("close", 14));
-        del.addEventListener("click", (e) => { e.stopPropagation(); this.engine.deleteFrame(f.id); });
-        head.append(title, del);
+        title.title = "雙擊或按右邊編輯按鈕改名改色";
+        title.addEventListener("dblclick", (e) => { e.stopPropagation(); if (this.handlers.onEditFrame) this.handlers.onEditFrame(f.id); });
+        const acts = document.createElement("span");
+        acts.className = "frame-actions";
+        const lockBtn = document.createElement("button");
+        lockBtn.type = "button";
+        lockBtn.className = "frame-ico-btn frame-lock-btn";
+        lockBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const cur = this.engine.getBoard().frames[f.id];
+          if (cur) this.engine.updateFrame(f.id, { locked: !cur.locked }, true);
+        });
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "frame-ico-btn frame-edit-btn";
+        editBtn.setAttribute("aria-label", "設定分區框");
+        editBtn.appendChild(makeIcon("edit", 13));
+        editBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (this.handlers.onEditFrame) this.handlers.onEditFrame(f.id);
+        });
+        acts.append(lockBtn, editBtn);
+        head.append(title, acts);
         el.appendChild(head);
+        for (const dir of ["nw", "ne", "sw", "se"]) {
+          const hd = document.createElement("div");
+          hd.className = "frame-resize-handle";
+          hd.dataset.dir = dir;
+          hd.setAttribute("aria-hidden", "true");
+          el.appendChild(hd);
+        }
         layer.appendChild(el);
       }
       el.style.transform = "translate3d(" + f.x + "px," + f.y + "px,0)";
       el.style.width = f.w + "px";
       el.style.height = f.h + "px";
+      el.dataset.color = f.color || "slate";
+      el.dataset.locked = f.locked ? "true" : "false";
       el.querySelector(".frame-title").textContent = f.title;
+      const lockBtn = el.querySelector(".frame-lock-btn");
+      const lk = f.locked ? "lock" : "unlock";
+      if (lockBtn.dataset.ico !== lk) {
+        lockBtn.dataset.ico = lk;
+        lockBtn.setAttribute("aria-label", f.locked ? "解鎖分區框" : "鎖定分區框");
+        lockBtn.replaceChildren(makeIcon(lk, 13));
+      }
     }
     for (const [id, el] of existing.entries()) { if (!keep.has(id)) el.remove(); }
   }
@@ -196,8 +314,13 @@ export class WhiteboardView {
         head.className = "node-head";
         const ico = document.createElement("span");
         ico.className = "node-type-ico";
+        const wrap = document.createElement("div");
+        wrap.className = "node-title-wrap";
         const ttl = document.createElement("span");
         ttl.className = "node-title";
+        const sub = document.createElement("span");
+        sub.className = "node-sub";
+        wrap.append(ttl, sub);
         const plus = document.createElement("button");
         plus.type = "button";
         plus.className = "node-plus-btn";
@@ -205,7 +328,7 @@ export class WhiteboardView {
         plus.setAttribute("aria-label", "疊加檔案到此節點");
         plus.appendChild(makeIcon("plus", 15));
         plus.addEventListener("click", (e) => { e.stopPropagation(); this.handlers.onStackAdd(n.id); });
-        head.append(ico, ttl, plus);
+        head.append(ico, wrap, plus);
         const prev = document.createElement("div");
         prev.className = "node-preview";
         const foot = document.createElement("div");
@@ -221,7 +344,9 @@ export class WhiteboardView {
 
       card.style.transform = "translate3d(" + n.x + "px," + n.y + "px,0)";
       card.dataset.mastery = n.mastery || "none";
-      card.dataset.stack = (n.items && n.items.length >= 2) ? "multi" : "single";
+      if (n.color) card.dataset.color = n.color; else card.removeAttribute("data-color");
+      const cnt = (n.items || []).length;
+      card.dataset.stack = cnt >= 2 ? "multi" : "single";
       card.classList.toggle("selected", this.engine.ui.selectedNodeIds.has(n.id));
       card.classList.toggle("active", this.engine.ui.activeNodeId === n.id);
       card.classList.toggle("connect-src", this.engine.ui.connectFromId === n.id);
@@ -234,6 +359,7 @@ export class WhiteboardView {
         icoBox.replaceChildren(makeIcon(first.type === "photo" ? "photo" : first.type === "pdf" ? "pdf" : "text", 15));
       }
       card.querySelector(".node-title").textContent = n.title;
+      card.querySelector(".node-sub").textContent = cnt >= 2 ? ("STACK / " + cnt) : (NODE_SUB_LABELS[first.type] || "NOTE");
 
       const prev = card.querySelector(".node-preview");
       const sx = n.x * vp.scale + vp.x;
@@ -258,10 +384,13 @@ export class WhiteboardView {
         if (prev.textContent !== shown || prev.querySelector("img")) prev.textContent = shown;
       }
 
-      const cnt = (n.items || []).length;
+      const metaTxt = n.mastery === "red" ? "未熟" : n.mastery === "yellow" ? "溫習中" : n.mastery === "green" ? "已熟" : "";
+      const foot = card.querySelector(".node-foot");
+      card.querySelector(".node-meta-l").textContent = metaTxt;
       const pill = card.querySelector(".stack-pill");
-      pill.textContent = cnt >= 2 ? cnt + " 份疊檔" : (first.type || "text").toUpperCase();
-      card.querySelector(".node-meta-l").textContent = n.mastery === "red" ? "未熟" : n.mastery === "yellow" ? "溫習中" : n.mastery === "green" ? "已熟" : "";
+      pill.textContent = cnt >= 2 ? cnt + " 份疊檔" : "";
+      pill.classList.toggle("hidden", cnt < 2);
+      foot.classList.toggle("hidden", !metaTxt && cnt < 2);
     }
 
     for (const [id, el] of existing.entries()) { if (!keep.has(id)) el.remove(); }
@@ -290,46 +419,67 @@ export class WhiteboardView {
         hit.setAttribute("class", "edge-hit");
         const line = document.createElementNS(SVG_NS, "path");
         line.setAttribute("class", "edge-line");
+        const arrEnd = document.createElementNS(SVG_NS, "path");
+        arrEnd.setAttribute("class", "edge-line edge-arrow-end");
+        const arrStart = document.createElementNS(SVG_NS, "path");
+        arrStart.setAttribute("class", "edge-line edge-arrow-start");
         const lg = document.createElementNS(SVG_NS, "g");
         lg.setAttribute("class", "edge-label-g");
         const rect = document.createElementNS(SVG_NS, "rect");
         rect.setAttribute("class", "edge-label-bg");
-        rect.setAttribute("rx", "6");
+        rect.setAttribute("rx", "11");
         const txt = document.createElementNS(SVG_NS, "text");
         txt.setAttribute("class", "edge-label-txt");
         lg.append(rect, txt);
-        g.append(hit, line, lg);
+        g.append(hit, line, arrEnd, arrStart, lg);
         const openEdit = (ev) => { ev.stopPropagation(); this.handlers.onEditEdge(e.id); };
         hit.addEventListener("dblclick", openEdit);
         lg.addEventListener("click", openEdit);
         svg.appendChild(g);
       }
 
-      const x1 = a.x + (a.w || 220) / 2;
-      const y1 = a.y + (a.h || 112) / 2;
-      const x2 = z.x + (z.w || 220) / 2;
-      const y2 = z.y + (z.h || 112) / 2;
-      const dx = Math.max(48, Math.abs(x2 - x1) * 0.42);
-      const d = "M " + x1 + " " + y1 + " C " + (x1 + dx) + " " + y1 + ", " + (x2 - dx) + " " + y2 + ", " + x2 + " " + y2;
-      g.querySelector(".edge-hit").setAttribute("d", d);
-      const lineEl = g.querySelector(".edge-line");
-      lineEl.setAttribute("d", d);
+      const ep = sanitizeEdgeProps(e);
+      const geo = computeEdgeGeometry(a, z, ep.style);
       const dimmed = Boolean(focusSet && (!focusSet.has(e.from) || !focusSet.has(e.to)));
+      g.dataset.color = ep.color;
+
+      g.querySelector(".edge-hit").setAttribute("d", geo.d);
+      const lineEl = g.querySelector(".edge-line");
+      lineEl.setAttribute("d", geo.d);
+      lineEl.dataset.dash = ep.dash;
+      lineEl.dataset.color = ep.color;
       lineEl.classList.toggle("dimmed", dimmed);
 
-      const mx = (x1 + x2) / 2;
-      const my = (y1 + y2) / 2;
-      const label = e.label || "+";
-      const w = Math.max(24, label.length * 13 + 14);
+      const arrEnd = g.querySelector(".edge-arrow-end");
+      const showEnd = ep.arrow === "end" || ep.arrow === "both";
+      arrEnd.classList.toggle("hidden", !showEnd);
+      arrEnd.classList.toggle("dimmed", dimmed);
+      arrEnd.dataset.color = ep.color;
+      if (showEnd) arrEnd.setAttribute("d", arrowPathD(geo.x2, geo.y2, geo.endAngle));
+
+      const arrStart = g.querySelector(".edge-arrow-start");
+      const showStart = ep.arrow === "both";
+      arrStart.classList.toggle("hidden", !showStart);
+      arrStart.classList.toggle("dimmed", dimmed);
+      arrStart.dataset.color = ep.color;
+      if (showStart) arrStart.setAttribute("d", arrowPathD(geo.x1, geo.y1, geo.startAngle));
+
+      const hasLabel = Boolean(e.label && e.label.trim());
+      const shownLabel = hasLabel ? e.label.trim() : "+";
+      const w = hasLabel ? estimateLabelWidth(shownLabel) : 24;
       const rect = g.querySelector(".edge-label-bg");
-      rect.setAttribute("x", String(mx - w / 2));
-      rect.setAttribute("y", String(my - 11));
+      rect.setAttribute("x", String((geo.mx - w / 2).toFixed(1)));
+      rect.setAttribute("y", String((geo.my - 11).toFixed(1)));
       rect.setAttribute("width", String(w));
       rect.setAttribute("height", "22");
+      rect.dataset.color = ep.color;
+      rect.classList.toggle("is-badge", hasLabel);
       const txt = g.querySelector(".edge-label-txt");
-      txt.setAttribute("x", String(mx));
-      txt.setAttribute("y", String(my));
-      txt.textContent = label;
+      txt.setAttribute("x", String(geo.mx.toFixed(1)));
+      txt.setAttribute("y", String(geo.my.toFixed(1)));
+      txt.classList.toggle("is-badge", hasLabel);
+      txt.classList.toggle("is-empty", !hasLabel);
+      txt.textContent = shownLabel;
     }
 
     for (const [id, el] of existing.entries()) { if (!keep.has(id)) el.remove(); }
@@ -433,7 +583,24 @@ export class WhiteboardView {
     delBtn.appendChild(makeIcon("trash", 16));
     delBtn.addEventListener("click", () => this.engine.deleteNodes([node.id]));
     ctrlRow.append(focusBtn, addStackBtn, delBtn);
-    head.append(topRow, ctrlRow);
+    const colorRow = document.createElement("div");
+    colorRow.className = "color-swatch-row";
+    const clrBtn = document.createElement("button");
+    clrBtn.type = "button";
+    clrBtn.className = "color-swatch is-clear" + (!node.color ? " active" : "");
+    clrBtn.textContent = "預設";
+    clrBtn.addEventListener("click", () => this.engine.updateNode(node.id, { color: "" }));
+    colorRow.appendChild(clrBtn);
+    for (const c of SEMANTIC_COLORS) {
+      const sw = document.createElement("button");
+      sw.type = "button";
+      sw.className = "color-swatch" + (node.color === c ? " active" : "");
+      sw.dataset.color = c;
+      sw.setAttribute("aria-label", "節點顏色 " + COLOR_LABELS[c]);
+      sw.addEventListener("click", () => this.engine.updateNode(node.id, { color: c }));
+      colorRow.appendChild(sw);
+    }
+    head.append(topRow, ctrlRow, colorRow);
 
     const body = document.createElement("div");
     body.className = "drawer-body";

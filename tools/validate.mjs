@@ -79,6 +79,15 @@ if (!viewSrc.includes("sanitizeCloudUrl") || !viewSrc.includes("noopener,norefer
   errors.push("js/view.js missing https:// cloudUrl sanitizer or noopener,noreferrer guard");
 }
 
+const cssClean = read("css/app.css").replace(/\/\*[\s\S]*?\*\//g, "");
+if (/backdrop-filter/i.test(cssClean)) errors.push("Forbidden backdrop-filter in css/app.css");
+if (/@keyframes|\banimation\s*:/i.test(cssClean)) errors.push("Forbidden idle animation in css/app.css");
+if (emojiRe.test(cssClean)) errors.push("Emoji UI clutter detected in css/app.css");
+const dataSrcChk = read("js/data.js");
+if (!dataSrcChk.includes("sanitizeEdgeProps") || !dataSrcChk.includes("sanitizeFrameProps")) {
+  errors.push("js/data.js missing sanitizeEdgeProps or sanitizeFrameProps");
+}
+
 if (errors.length) {
   console.error("VALIDATE FAILED (" + errors.length + "):");
   for (const err of errors) console.error("  [FAIL] " + err);

@@ -115,4 +115,63 @@ test('9. Security: sanitizeCloudUrl & validateBackupPayload block javascript:/da
   assert.equal(clean.boards.CHIN.nodes.n_demo_1.items[0].cloudUrl, '');
 });
 
+test('10. Frame resize/rename/color/lock + Undo/Redo never deletes nodes', () => {
+  const eng = new NotesEngine(createInitialState(1000));
+  eng.setActiveBoard('MATH');
+  const f = eng.addFrame({ title: '舊分區', x: 0, y: 0, w: 500, h: 400 });
+  const n1 = eng.addNode({ title: '框內卡', x: 20, y: 20 });
+  const n2 = eng.addNode({ title: '邊緣卡', x: 250, y: 200 });
+  assert.equal(eng.getBoard().nodes[n1.id].frameId, f.id);
+  assert.equal(eng.getBoard().nodes[n2.id].frameId, f.id);
+  eng.updateFrame(f.id, { title: '微積分', color: 'purple', locked: true, moveMembers: false, w: 260, h: 200 });
+  assert.equal(eng.getLiveNodes().length, 2);
+  assert.equal(eng.getBoard().frames[f.id].title, '微積分');
+  assert.equal(eng.getBoard().frames[f.id].color, 'purple');
+  assert.equal(eng.getBoard().frames[f.id].locked, true);
+  assert.equal(eng.getBoard().frames[f.id].w, 260);
+  assert.equal(eng.getBoard().nodes[n1.id].frameId, f.id);
+  assert.equal(eng.getBoard().nodes[n2.id].frameId, null);
+  const stackBeforeLockedMove = eng.undoStack.length;
+  eng.moveFrameWithNodes(f.id, 120, 120);
+  assert.equal(eng.getBoard().frames[f.id].x, 0);
+  assert.equal(eng.undoStack.length, stackBeforeLockedMove);
+  assert.equal(eng.undo(), true);
+  assert.equal(eng.getBoard().frames[f.id].title, '舊分區');
+  assert.equal(eng.getBoard().frames[f.id].w, 500);
+  assert.equal(eng.getBoard().frames[f.id].locked, false);
+  assert.equal(eng.getBoard().nodes[n2.id].frameId, f.id);
+  assert.equal(eng.redo(), true);
+  assert.equal(eng.getBoard().frames[f.id].title, '微積分');
+  assert.equal(eng.getBoard().nodes[n2.id].frameId, null);
+});
+
+test('11. Edge 5-props & validateBackupPayload sanitize invalid enums/colors', () => {
+  const eng = new NotesEngine(createInitialState(1000));
+  const e = eng.getLiveEdges()[0];
+  eng.updateEdge(e.id, { label: '推導', style: 'elbow', dash: 'dashed', arrow: 'both', color: 'blue' });
+  const savedE = eng.getBoard().edges[e.id];
+  assert.equal(savedE.style, 'elbow');
+  assert.equal(savedE.dash, 'dashed');
+  assert.equal(savedE.arrow, 'both');
+  assert.equal(savedE.color, 'blue');
+  const bad = createInitialState(1000);
+  bad.boards.CHIN.nodes.n_demo_1.color = 'amber';
+  bad.boards.CHIN.nodes.n_demo_2.color = 'neon';
+  bad.boards.CHIN.edges.e_demo_1.style = 'zigzag';
+  bad.boards.CHIN.edges.e_demo_1.dash = 'evil';
+  bad.boards.CHIN.edges.e_demo_1.arrow = 'none';
+  bad.boards.CHIN.edges.e_demo_1.color = 'bad_color';
+  bad.boards.CHIN.frames.f1 = { id: 'f1', title: 'F', x: 0, y: 0, w: 50, h: 50, color: 'bad', updatedAt: 1000, deletedAt: 0 };
+  const clean = validateBackupPayload(bad);
+  assert.equal(clean.boards.CHIN.nodes.n_demo_1.color, 'amber');
+  assert.equal(clean.boards.CHIN.nodes.n_demo_2.color, '');
+  assert.equal(clean.boards.CHIN.edges.e_demo_1.style, 'curve');
+  assert.equal(clean.boards.CHIN.edges.e_demo_1.dash, 'solid');
+  assert.equal(clean.boards.CHIN.edges.e_demo_1.arrow, 'none');
+  assert.equal(clean.boards.CHIN.edges.e_demo_1.color, 'slate');
+  assert.equal(clean.boards.CHIN.frames.f1.color, 'slate');
+  assert.equal(clean.boards.CHIN.frames.f1.w, 220);
+  assert.equal(clean.boards.CHIN.frames.f1.h, 140);
+});
+
 console.log('ALL ' + passed + ' TESTS PASSED.');

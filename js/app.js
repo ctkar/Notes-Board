@@ -1,10 +1,10 @@
-import { createInitialState, uid } from './data.js?v=v2';
-import { putBlob, uploadToCloudinary } from './idb.js?v=v2';
-import { NotesEngine } from './engine.js?v=v2';
-import { getCurrentUser, loadLocalState, saveLocalState, signInGoogle, syncWithCloud } from './net.js?v=v2';
-import { compileBoardMarkdown } from './export.js?v=v2';
-import { CanvasController } from './canvas.js?v=v2';
-import { WhiteboardView, makeIcon, setBtnContent } from './view.js?v=v2';
+import { SEMANTIC_COLORS, createInitialState, sanitizeEdgeProps, uid } from './data.js?v=v3';
+import { putBlob, uploadToCloudinary } from './idb.js?v=v3';
+import { NotesEngine } from './engine.js?v=v3';
+import { getCurrentUser, loadLocalState, saveLocalState, signInGoogle, syncWithCloud } from './net.js?v=v3';
+import { compileBoardMarkdown } from './export.js?v=v3';
+import { CanvasController } from './canvas.js?v=v3';
+import { WhiteboardView, makeIcon, setBtnContent } from './view.js?v=v3';
 
 const els = {
   sidebar: document.getElementById("sidebar"),
@@ -66,6 +66,61 @@ els.modalBackdrop.addEventListener("click", (e) => {
   if (e.target === els.modalBackdrop) closeModal();
 });
 
+const COLOR_LABELS = { slate: '岩灰', blue: '靛藍', purple: '煙紫', rose: '莓紅', amber: '琥珀', sage: '苔綠' };
+
+function buildSegGroup(labelText, options, initialVal, onPick) {
+  const fg = document.createElement("div");
+  fg.className = "field-group";
+  const lbl = document.createElement("span");
+  lbl.className = "field-label";
+  lbl.textContent = labelText;
+  const grp = document.createElement("div");
+  grp.className = "seg-group";
+  const btns = [];
+  for (const [val, txt] of options) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "seg-btn" + (val === initialVal ? " active" : "");
+    b.textContent = txt;
+    b.addEventListener("click", () => {
+      for (const x of btns) x.classList.remove("active");
+      b.classList.add("active");
+      onPick(val);
+    });
+    btns.push(b);
+    grp.appendChild(b);
+  }
+  fg.append(lbl, grp);
+  return fg;
+}
+
+function buildColorSwatches(labelText, initialVal, onPick) {
+  const fg = document.createElement("div");
+  fg.className = "field-group";
+  const lbl = document.createElement("span");
+  lbl.className = "field-label";
+  lbl.textContent = labelText;
+  const row = document.createElement("div");
+  row.className = "color-swatch-row";
+  const btns = [];
+  for (const c of SEMANTIC_COLORS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "color-swatch" + (c === initialVal ? " active" : "");
+    b.dataset.color = c;
+    b.setAttribute("aria-label", COLOR_LABELS[c]);
+    b.addEventListener("click", () => {
+      for (const x of btns) x.classList.remove("active");
+      b.classList.add("active");
+      onPick(c);
+    });
+    btns.push(b);
+    row.appendChild(b);
+  }
+  fg.append(lbl, row);
+  return fg;
+}
+
 const view = new WhiteboardView(engine, els, {
   onSelectBoard: (bid) => {
     engine.setActiveBoard(bid);
@@ -76,22 +131,82 @@ const view = new WhiteboardView(engine, els, {
   },
   onEditEdge: (eid) => {
     const e = engine.getBoard().edges[eid];
-    if (!e) return;
-    openModal("聯繫線標籤", (card) => {
+    if (!e || e.deletedAt) return;
+    const cur = sanitizeEdgeProps(e);
+    const draft = { label: e.label || "", style: cur.style, dash: cur.dash, arrow: cur.arrow, color: cur.color };
+    openModal("聯繫線與比對徽章設定", (card) => {
+      const lg = document.createElement("div");
+      lg.className = "field-group";
+      const ll = document.createElement("span");
+      ll.className = "field-label";
+      ll.textContent = "關係標籤 / 比對徽章";
       const inp = document.createElement("input");
       inp.className = "modal-input";
-      inp.value = e.label || "";
-      inp.placeholder = "例如：因果、對比、例子";
+      inp.maxLength = 20;
+      inp.value = draft.label;
+      inp.placeholder = "例如：因果、對比、≈4.3x、=";
+      lg.append(ll, inp);
+      const styleSeg = buildSegGroup("線型", [["curve", "曲線"], ["straight", "直線"], ["elbow", "直角折線"]], draft.style, (v) => { draft.style = v; });
+      const dashSeg = buildSegGroup("線條樣式", [["solid", "實線"], ["dashed", "虛線"]], draft.dash, (v) => { draft.dash = v; });
+      const arrowSeg = buildSegGroup("箭頭", [["end", "單向"], ["both", "雙向"], ["none", "無箭頭"]], draft.arrow, (v) => { draft.arrow = v; });
+      const colorSeg = buildColorSwatches("語義顏色", draft.color, (v) => { draft.color = v; });
       const acts = document.createElement("div");
       acts.className = "modal-actions";
       const del = document.createElement("button");
-      del.type = "button"; del.className = "chip-btn"; del.textContent = "刪除連線";
+      del.type = "button"; del.className = "chip-btn btn-danger"; del.textContent = "刪除連線";
       del.addEventListener("click", () => { engine.deleteEdge(eid); closeModal(); });
+      const save = () => { engine.updateEdge(eid, { label: inp.value, style: draft.style, dash: draft.dash, arrow: draft.arrow, color: draft.color }, true); closeModal(); };
       const ok = document.createElement("button");
       ok.type = "button"; ok.className = "dock-btn accent"; ok.textContent = "儲存";
-      ok.addEventListener("click", () => { engine.updateEdgeLabel(eid, inp.value); closeModal(); });
+      ok.addEventListener("click", save);
+      inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); save(); } });
       acts.append(del, ok);
-      card.append(inp, acts);
+      card.append(lg, styleSeg, dashSeg, arrowSeg, colorSeg, acts);
+      setTimeout(() => inp.focus(), 20);
+    });
+  },
+  onEditFrame: (fid) => {
+    const f = engine.getBoard().frames[fid];
+    if (!f || f.deletedAt) return;
+    const draft = { title: f.title || "單元分區", color: f.color || "slate", locked: Boolean(f.locked), moveMembers: f.moveMembers !== false };
+    openModal("分區框設定", (card) => {
+      const tg = document.createElement("div");
+      tg.className = "field-group";
+      const tl = document.createElement("span");
+      tl.className = "field-label";
+      tl.textContent = "分區名稱";
+      const inp = document.createElement("input");
+      inp.className = "modal-input";
+      inp.maxLength = 24;
+      inp.value = draft.title;
+      inp.placeholder = "例如：微積分重點";
+      tg.append(tl, inp);
+      const colorSeg = buildColorSwatches("分區顏色", draft.color, (v) => { draft.color = v; });
+      const lockRow = document.createElement("label");
+      lockRow.className = "toggle-row";
+      const lockSp = document.createElement("span"); lockSp.textContent = "鎖定分區框（防誤拖及隱藏控點）";
+      const lockCb = document.createElement("input"); lockCb.type = "checkbox"; lockCb.checked = draft.locked;
+      lockRow.append(lockSp, lockCb);
+      const mvRow = document.createElement("label");
+      mvRow.className = "toggle-row";
+      const mvSp = document.createElement("span"); mvSp.textContent = "拖動時連框內筆記一齊搬";
+      const mvCb = document.createElement("input"); mvCb.type = "checkbox"; mvCb.checked = draft.moveMembers;
+      mvRow.append(mvSp, mvCb);
+      const acts = document.createElement("div");
+      acts.className = "modal-actions";
+      const del = document.createElement("button");
+      del.type = "button"; del.className = "chip-btn btn-danger"; del.textContent = "刪除分區框（保留筆記）";
+      del.addEventListener("click", () => { engine.deleteFrame(fid); closeModal(); toast("已刪分區框"); });
+      const save = () => {
+        engine.updateFrame(fid, { title: inp.value, color: draft.color, locked: lockCb.checked, moveMembers: mvCb.checked }, true);
+        closeModal();
+      };
+      const ok = document.createElement("button");
+      ok.type = "button"; ok.className = "dock-btn accent"; ok.textContent = "儲存";
+      ok.addEventListener("click", save);
+      inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); save(); } });
+      acts.append(del, ok);
+      card.append(tg, colorSeg, lockRow, mvRow, acts);
       setTimeout(() => inp.focus(), 20);
     });
   }
@@ -457,16 +572,36 @@ function initIconsAndBindings() {
   });
 }
 
-engine.subscribe((reason) => {
+let saveTimer = 0;
+function flushLocalSave() {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = 0; }
   saveLocalState(engine.exportState());
+}
+window.addEventListener("pagehide", flushLocalSave);
+document.addEventListener("visibilitychange", () => { if (document.hidden) flushLocalSave(); });
+
+engine.subscribe((reason) => {
+  if (reason === "item") {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(flushLocalSave, 240);
+    syncToolbarState();
+    view.renderNodes();
+    view.renderMinimap();
+    return;
+  }
+  flushLocalSave();
   syncToolbarState();
   if (reason === "board") canvas.applyViewport();
+  if (reason === "move") {
+    view.renderLiveGeometry();
+    return;
+  }
   view.renderAll();
 });
 
 initIconsAndBindings();
 applyUiMode(localStorage.getItem("notes_ui_mode") || "tablet");
-applyTheme(localStorage.getItem("notes_theme") || "paper");
+applyTheme(localStorage.getItem("notes_theme") || "dark");
 syncToolbarState();
 view.renderAll();
 

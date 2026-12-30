@@ -1,5 +1,30 @@
 export const SCHEMA_VER = 1;
 export const DEFAULT_SUBJECTS = ['CHIN', 'ENG', 'MATH'];
+export const SEMANTIC_COLORS = ['slate', 'blue', 'purple', 'rose', 'amber', 'sage'];
+export const EDGE_STYLES = ['curve', 'straight', 'elbow'];
+export const EDGE_DASHES = ['solid', 'dashed'];
+export const EDGE_ARROWS = ['end', 'both', 'none'];
+
+export function sanitizeColor(val, fallback = 'slate') {
+  const s = String(val || '').trim().toLowerCase();
+  return SEMANTIC_COLORS.includes(s) ? s : fallback;
+}
+
+export function sanitizeEdgeProps(edge = {}) {
+  const style = EDGE_STYLES.includes(edge.style) ? edge.style : 'curve';
+  const dash = EDGE_DASHES.includes(edge.dash) ? edge.dash : 'solid';
+  const arrow = EDGE_ARROWS.includes(edge.arrow) ? edge.arrow : 'end';
+  const color = sanitizeColor(edge.color, 'slate');
+  return { style, dash, arrow, color };
+}
+
+export function sanitizeFrameProps(frame = {}) {
+  return {
+    color: sanitizeColor(frame.color, 'slate'),
+    locked: Boolean(frame.locked),
+    moveMembers: frame.moveMembers !== false
+  };
+}
 
 export function uid(prefix = 'id') {
   return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
@@ -156,7 +181,30 @@ export function validateBackupPayload(raw) {
       edges: b.edges && typeof b.edges === "object" ? cloneData(b.edges) : {},
       frames: b.frames && typeof b.frames === "object" ? cloneData(b.frames) : {}
     };
-    clean.boards[bid] = stripBinaryForCloud(clean.boards[bid]);
+    const cb = stripBinaryForCloud(clean.boards[bid]);
+    for (const n of Object.values(cb.nodes)) {
+      if (n && typeof n === 'object') n.color = sanitizeColor(n.color, '');
+    }
+    for (const e of Object.values(cb.edges)) {
+      if (e && typeof e === 'object') {
+        const ep = sanitizeEdgeProps(e);
+        e.style = ep.style;
+        e.dash = ep.dash;
+        e.arrow = ep.arrow;
+        e.color = ep.color;
+      }
+    }
+    for (const f of Object.values(cb.frames)) {
+      if (f && typeof f === 'object') {
+        const fp = sanitizeFrameProps(f);
+        f.color = fp.color;
+        f.locked = fp.locked;
+        f.moveMembers = fp.moveMembers;
+        f.w = Math.max(220, Number(f.w) || 520);
+        f.h = Math.max(140, Number(f.h) || 340);
+      }
+    }
+    clean.boards[bid] = cb;
   }
   if (!Object.keys(clean.boards).length) throw new Error("備份無任何科目白板");
   if (!clean.boards[clean.activeBoardId]) clean.activeBoardId = Object.keys(clean.boards)[0];
