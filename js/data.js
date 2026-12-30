@@ -210,3 +210,110 @@ export function validateBackupPayload(raw) {
   if (!clean.boards[clean.activeBoardId]) clean.activeBoardId = Object.keys(clean.boards)[0];
   return clean;
 }
+
+const IMPORT_FORMAT = 'notes-board-import/v1';
+const IMPORT_MODES = ['board', 'node', 'flow'];
+const VALID_MASTERIES = ['none', 'red', 'yellow', 'green'];
+
+export function parseImportPayload(rawInput) {
+  let text = String(rawInput || '').replace(/^\uFEFF/, '').trim();
+  if (!text) throw new Error('請貼上 JSON 內容');
+  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence) text = fence[1].trim();
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start === -1 || end <= start) throw new Error('搵唔到有效 JSON 物件');
+  let raw;
+  try {
+    raw = JSON.parse(text.slice(start, end + 1));
+  } catch (e) {
+    throw new Error('JSON 格式錯誤：' + (e && e.message || e));
+  }
+  if (!raw || typeof raw !== 'object' || raw.format !== IMPORT_FORMAT) {
+    throw new Error('必須係 notes-board-import/v1 格式');
+  }
+  const mode = IMPORT_MODES.includes(raw.mode) ? raw.mode : '';
+  if (!mode) throw new Error('mode 必須係 board、node 或 flow');
+  const boardName = String(raw.boardName || '').trim().slice(0, 32) || '匯入科目';
+
+  const frames = [];
+  const frameKeys = new Set();
+  if (mode !== "node" && Array.isArray(raw.frames)) {
+    for (const f of raw.frames.slice(0, 30)) {
+      if (!f || typeof f !== 'object') continue;
+      const key = String(f.key || '').trim().slice(0, 32);
+      if (!key || frameKeys.has(key)) continue;
+      frameKeys.add(key);
+      const fp = sanitizeFrameProps(f);
+      frames.push({
+        key,
+        title: String(f.title || '單元分區').trim().slice(0, 24) || '單元分區',
+        color: fp.color,
+        locked: fp.locked,
+        moveMembers: fp.moveMembers,
+        x: Number.isFinite(Number(f.x)) ? Math.round(Number(f.x)) : 0,
+        y: Number.isFinite(Number(f.y)) ? Math.round(Number(f.y)) : 0,
+        w: Math.max(220, Number.isFinite(Number(f.w)) ? Math.round(Number(f.w)) : 520),
+        h: Math.max(140, Number.isFinite(Number(f.h)) ? Math.round(Number(f.h)) : 340)
+      });
+    }
+  }
+
+  const nodes = [];
+  const nodeKeys = new Set();
+  const srcNodes = Array.isArray(raw.nodes) ? (mode === "node" ? raw.nodes.slice(0, 1) : raw.nodes.slice(0, 120)) : [];
+  for (let i = 0; i < srcNodes.length; i++) {
+    const n = srcNodes[i];
+    if (!n || typeof n !== 'object') continue;
+    const key = String(n.key || ('n_' + (i + 1))).trim().slice(0, 32);
+    if (!key || nodeKeys.has(key)) continue;
+    nodeKeys.add(key);
+    const rawItems = Array.isArray(n.items) ? n.items.slice(0, 20) : [];
+    const items = [];
+    for (const it of rawItems) {
+      if (!it || typeof it !== 'object') continue;
+      items.push({
+        type: 'text',
+        name: String(it.name || '筆記').trim().slice(0, 48) || '筆記',
+        text: String(it.text || '')
+      });
+    }
+    if (!items.length) items.push({ type: 'text', name: '筆記', text: '' });
+    const mastery = VALID_MASTERIES.includes(n.mastery) ? n.mastery : 'none';
+    const color = n.color ? sanitizeColor(n.color, '') : '';
+    const fk = String(n.frameKey || '').trim();
+    nodes.push({
+      key,
+      title: String(n.title || items[0].name || '新筆記').trim().slice(0, 48) || '新筆記',
+      mastery,
+      color,
+      frameKey: frameKeys.has(fk) ? fk : null,
+      x: Number.isFinite(Number(n.x)) ? Math.round(Number(n.x)) : (i % 3) * 290,
+      y: Number.isFinite(Number(n.y)) ? Math.round(Number(n.y)) : Math.floor(i / 3) * 185,
+      items
+    });
+  }
+  if (mode !== 'board' && !nodes.length) throw new Error('JSON 內沒有任何節點');
+
+  const edges = [];
+  if (mode !== "node" && Array.isArray(raw.edges)) {
+    for (const e of raw.edges.slice(0, 240)) {
+      if (!e || typeof e !== 'object') continue;
+      const from = String(e.from || '').trim();
+      const to = String(e.to || '').trim();
+      if (!from || !to || from === to || !nodeKeys.has(from) || !nodeKeys.has(to)) continue;
+      const ep = sanitizeEdgeProps(e);
+      edges.push({
+        from,
+        to,
+        label: String(e.label || '').trim().slice(0, 20),
+        style: ep.style,
+        dash: ep.dash,
+        arrow: ep.arrow,
+        color: ep.color
+      });
+    }
+  }
+
+  return { mode, boardName, frames, nodes, edges };
+}

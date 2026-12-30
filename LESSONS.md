@@ -19,3 +19,13 @@
 - **現象**：`Enter` 未攔 `isComposing`/`keyCode===229` 會誤關彈窗；抽屜標題 `change` 發 `"node"` 重建 DOM 會吞掉鄰掣首擊；`index.html` 殘留 `paper` 引致首幀閃白。
 - **根因**：`renderAll()` 同步 `replaceChildren()` 毀掉點擊目標；`applyTheme()` 未更新 `meta[name="theme-color"]`；`pointercancel` 共用 `endPointer` 提交半途框架變更。
 - **防範**：所有 `Enter` 快捷鍵強制攔 `isComposing || keyCode===229`；抽屜輸入框改 `input` 發 `"item"` 走 240ms 防抖；由 `tools/validate.mjs` 鎖死防回歸。
+
+## 4. 放大起糊（永久 GPU 貼圖鎖）、小地圖僅綁 click 與 Gemini Adapter 消毒
+- **現象**：`400%` 放大時疊檔卡起糊；小地圖拖拉唔跟手、鬆掣先跳；左欄無更多選項刪科目掣。
+- **根因**：`.world-layer` 寫死 `will-change: transform` 加疊層 `translate3d` 鎖死 `1x` 點陣圖再硬拉；`minimapBox` 僅監聽 `click`。
+- **防範**：改為拖拉先掛 `.in-motion` 停手 `120ms` 還原 2D 整數 `translate`；`getMaxScale()` 隨螢幕鎖定一屏 1 卡；`parseImportPayload()` 強制白名單與純文字消毒。
+
+## 5. mustRep1 單行錨點碰撞（Anchor mismatch 4 hits）
+- **現象**：`v5` 初版補丁報 `Anchor mismatch (4 hits): canvas.js motion/anim state`（寫碟前已截停）。
+- **根因**：單行 `this.frameDrag = null;` 重複出現於 constructor、`cleanDrag()`、`endPointer()` 及 `pointercancel()`，5 行連寫亦與 `cleanDrag()` 重疊。
+- **防範**：`mustRep1` 嚴禁傳單行賦值或共用清理區；必附唯一鄰行（如 `this.pointers = new Map();`），並在寫碟前斷言零殘留舊常數（如 `MAX_SCALE`）。

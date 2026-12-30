@@ -1,4 +1,4 @@
-import { cloneData, createEmptyBoard, createInitialState, mergeAllBoards, sanitizeColor, sanitizeEdgeProps, uid, validateBackupPayload } from './data.js?v=v4';
+import { cloneData, createEmptyBoard, createInitialState, mergeAllBoards, parseImportPayload, sanitizeColor, sanitizeEdgeProps, uid, validateBackupPayload } from './data.js?v=v5';
 
 export const MAX_HISTORY = 20;
 
@@ -97,7 +97,7 @@ export class NotesEngine {
   }
 
   addBoard(name) {
-    const clean = String(name || "").trim().slice(0, 24);
+    const clean = String(name || "").trim().slice(0, 32);
     if (!clean) return null;
     this.pushHistory();
     const id = uid("sub");
@@ -107,6 +107,150 @@ export class NotesEngine {
     this.ui.focusNodeId = null;
     this.emit("board");
     return this.state.boards[id];
+  }
+
+  renameBoard(boardId, name) {
+    const clean = String(name || "").trim().slice(0, 32);
+    const b = this.state.boards[boardId];
+    if (!clean || !b || b.deletedAt) return false;
+    this.pushHistory();
+    b.name = clean;
+    b.updatedAt = Date.now();
+    this.emit("board");
+    return true;
+  }
+
+  deleteBoard(boardId) {
+    const live = this.getLiveBoards();
+    const b = this.state.boards[boardId];
+    if (live.length <= 1 || !b || b.deletedAt) return false;
+    this.pushHistory();
+    const now = Date.now();
+    b.deletedAt = now;
+    b.updatedAt = now;
+    if (this.state.activeBoardId === boardId) {
+      const nextBoard = live.find((x) => x.id !== boardId);
+      this.state.activeBoardId = nextBoard ? nextBoard.id : "CHIN";
+      this.ui.selectedNodeIds.clear();
+      this.ui.activeNodeId = null;
+      this.ui.focusNodeId = null;
+      this.ui.connectFromId = null;
+    }
+    this.emit("board");
+    return true;
+  }
+
+  importGeminiPayload(rawInput, opts = {}) {
+    const parsed = parseImportPayload(rawInput);
+    this.pushHistory();
+    const now = Date.now();
+    let targetBoard = null;
+    if (parsed.mode === "board") {
+      const id = uid("sub");
+      targetBoard = createEmptyBoard(id, parsed.boardName || "匯入科目", now);
+      this.state.boards[id] = targetBoard;
+      this.state.activeBoardId = id;
+      this.ui.selectedNodeIds.clear();
+      this.ui.activeNodeId = null;
+      this.ui.focusNodeId = null;
+      this.ui.connectFromId = null;
+    } else {
+      targetBoard = this.getBoard();
+      if (!targetBoard) throw new Error("搵唔到目前科目白板");
+    }
+    let offX = 0;
+    let offY = 0;
+    if (parsed.mode !== "board" && Number.isFinite(opts.anchorX) && Number.isFinite(opts.anchorY)) {
+      let minX = Infinity;
+      let minY = Infinity;
+      for (const f of parsed.frames) { minX = Math.min(minX, f.x); minY = Math.min(minY, f.y); }
+      for (const n of parsed.nodes) { minX = Math.min(minX, n.x); minY = Math.min(minY, n.y); }
+      if (Number.isFinite(minX) && Number.isFinite(minY)) {
+        offX = Math.round(opts.anchorX - minX);
+        offY = Math.round(opts.anchorY - minY);
+      }
+    }
+    const frameKeyMap = new Map();
+    for (const f of parsed.frames) {
+      const fid = uid("fr");
+      frameKeyMap.set(f.key, fid);
+      targetBoard.frames[fid] = {
+        id: fid,
+        title: f.title,
+        color: f.color,
+        locked: f.locked,
+        moveMembers: f.moveMembers,
+        x: Math.round(f.x + offX),
+        y: Math.round(f.y + offY),
+        w: f.w,
+        h: f.h,
+        updatedAt: now,
+        deletedAt: 0
+      };
+    }
+    const nodeKeyMap = new Map();
+    let firstNodeId = null;
+    for (const n of parsed.nodes) {
+      const nid = uid("n");
+      if (!firstNodeId) firstNodeId = nid;
+      nodeKeyMap.set(n.key, nid);
+      const node = {
+        id: nid,
+        title: n.title,
+        x: Math.round(n.x + offX),
+        y: Math.round(n.y + offY),
+        w: 220,
+        h: n.items.length >= 2 ? 118 : 112,
+        mastery: n.mastery,
+        color: n.color,
+        frameId: (n.frameKey && frameKeyMap.has(n.frameKey)) ? frameKeyMap.get(n.frameKey) : null,
+        updatedAt: now,
+        deletedAt: 0,
+        items: n.items.map((it) => ({
+          id: uid("it"),
+          type: "text",
+          name: it.name,
+          text: it.text,
+          blobId: "",
+          cloudUrl: "",
+          mime: "text/plain",
+          masks: []
+        }))
+      };
+      targetBoard.nodes[nid] = node;
+      if (!node.frameId) this.syncSingleNodeFrame(targetBoard, node);
+    }
+    let edgeCount = 0;
+    for (const e of parsed.edges) {
+      const fromId = nodeKeyMap.get(e.from);
+      const toId = nodeKeyMap.get(e.to);
+      if (!fromId || !toId || fromId === toId) continue;
+      const eid = uid("e");
+      targetBoard.edges[eid] = {
+        id: eid,
+        from: fromId,
+        to: toId,
+        label: e.label,
+        style: e.style,
+        dash: e.dash,
+        arrow: e.arrow,
+        color: e.color,
+        updatedAt: now,
+        deletedAt: 0
+      };
+      edgeCount++;
+    }
+    this.touchBoard(targetBoard);
+    this.emit(parsed.mode === "board" ? "board" : "import");
+    return {
+      mode: parsed.mode,
+      boardId: targetBoard.id,
+      boardName: targetBoard.name,
+      firstNodeId,
+      frameCount: parsed.frames.length,
+      nodeCount: parsed.nodes.length,
+      edgeCount
+    };
   }
 
   addNode(opts = {}) {

@@ -1,7 +1,7 @@
 const DRAG_THRESHOLD = 5;
 const SNAP_THRESHOLD = 10;
 const MIN_SCALE = 0.2;
-const MAX_SCALE = 4.0;
+const DEFAULT_MAX_SCALE = 4.0;
 
 export class CanvasController {
   constructor(engine, els, hooks = {}) {
@@ -14,6 +14,10 @@ export class CanvasController {
     this.pan = null;
     this.marquee = null;
     this.frameDrag = null;
+    this.animRafId = 0;
+    this.animVp = null;
+    this.settleTimer = 0;
+    this.inMotion = false;
     this.frameResize = null;
     this.boxSelectMode = false;
     this.blockClickUntil = 0;
@@ -62,9 +66,85 @@ export class CanvasController {
     }
   }
 
-  applyViewport() {
+  getMaxScale() {
+    const rect = this.els.stage.getBoundingClientRect();
+    if (!rect.width || !rect.height) return DEFAULT_MAX_SCALE;
+    const usableW = Math.max(240, rect.width * 0.86);
+    const usableH = Math.max(148, (rect.height - 92) * 0.82);
+    return Math.max(1.25, Math.min(DEFAULT_MAX_SCALE, Math.min(usableW / 240, usableH / 148)));
+  }
+
+  clampScale(s) {
+    return Math.max(MIN_SCALE, Math.min(this.getMaxScale(), s));
+  }
+
+  cancelAnim() {
+    if (this.animRafId) { cancelAnimationFrame(this.animRafId); this.animRafId = 0; }
+    this.animVp = null;
+  }
+
+  markMotion() {
+    if (!this.inMotion) {
+      this.inMotion = true;
+      this.els.world.classList.add("in-motion");
+    }
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    this.settleTimer = setTimeout(() => {
+      this.settleTimer = 0;
+      this.inMotion = false;
+      this.els.world.classList.remove("in-motion");
+      this.applyViewport(true);
+    }, 120);
+  }
+
+  animateViewportTo(tx, ty, ts, dur = 190) {
+    this.cancelAnim();
     const vp = this.getViewport();
-    this.els.world.style.transform = "translate3d(" + vp.x.toFixed(1) + "px," + vp.y.toFixed(1) + "px,0) scale(" + vp.scale.toFixed(4) + ")";
+    const fx = vp.x;
+    const fy = vp.y;
+    const fs = vp.scale;
+    const targetS = this.clampScale(ts);
+    if (Math.abs(tx - fx) < 0.5 && Math.abs(ty - fy) < 0.5 && Math.abs(targetS - fs) < 0.001) {
+      vp.x = tx; vp.y = ty; vp.scale = targetS;
+      this.applyViewport(true);
+      if (this.hooks.onTransform) this.hooks.onTransform();
+      return;
+    }
+    const start = performance.now();
+    this.animVp = { tx, ty, ts: targetS };
+    this.inMotion = true;
+    this.els.world.classList.add("in-motion");
+    if (this.settleTimer) { clearTimeout(this.settleTimer); this.settleTimer = 0; }
+    const tick = (now) => {
+      const rawT = Math.min(1, (now - start) / dur);
+      const ease = 1 - Math.pow(1 - rawT, 3);
+      vp.x = fx + (tx - fx) * ease;
+      vp.y = fy + (ty - fy) * ease;
+      vp.scale = fs + (targetS - fs) * ease;
+      this.applyViewport(rawT >= 1);
+      if (this.hooks.onTransform) this.hooks.onTransform();
+      if (rawT < 1) {
+        this.animRafId = requestAnimationFrame(tick);
+      } else {
+        this.animRafId = 0;
+        this.animVp = null;
+        this.markMotion();
+      }
+    };
+    this.animRafId = requestAnimationFrame(tick);
+  }
+
+  applyViewport(forceSharp = false) {
+    const vp = this.getViewport();
+    const maxS = this.getMaxScale();
+    if (vp.scale > maxS) vp.scale = maxS;
+    if (vp.scale < MIN_SCALE) vp.scale = MIN_SCALE;
+    const sharp = forceSharp || !this.inMotion;
+    if (sharp) {
+      this.els.world.style.transform = "translate(" + Math.round(vp.x) + "px," + Math.round(vp.y) + "px) scale(" + vp.scale.toFixed(4) + ")";
+    } else {
+      this.els.world.style.transform = "translate3d(" + vp.x.toFixed(1) + "px," + vp.y.toFixed(1) + "px,0) scale(" + vp.scale.toFixed(4) + ")";
+    }
     if (this.els.zoomHud) this.els.zoomHud.textContent = Math.round(vp.scale * 100) + "%";
   }
 
@@ -97,33 +177,47 @@ export class CanvasController {
     this.els.marquee.classList.add("hidden");
     this.hideGuides();
     if (this.rafId) { cancelAnimationFrame(this.rafId); this.rafId = 0; }
+    this.cancelAnim();
+    if (this.settleTimer) { clearTimeout(this.settleTimer); this.settleTimer = 0; }
+    this.inMotion = false;
+    this.els.world.classList.remove("in-motion");
     this.flushLiveMove();
   }
 
   zoomAt(factor, clientX, clientY) {
+    this.cancelAnim();
     const rect = this.els.stage.getBoundingClientRect();
     const px = clientX - rect.left;
     const py = clientY - rect.top;
     const vp = this.getViewport();
-    const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, vp.scale * factor));
+    const nextScale = this.clampScale(vp.scale * factor);
     const ratio = nextScale / vp.scale;
     vp.x = px - (px - vp.x) * ratio;
     vp.y = py - (py - vp.y) * ratio;
     vp.scale = nextScale;
+    this.markMotion();
     this.scheduleRender();
   }
 
   zoomCenter(factor) {
     const rect = this.els.stage.getBoundingClientRect();
-    this.zoomAt(factor, rect.left + rect.width / 2, rect.top + rect.height / 2);
+    const px = rect.width / 2;
+    const py = rect.height / 2;
+    const vp = this.getViewport();
+    const baseX = this.animVp ? this.animVp.tx : vp.x;
+    const baseY = this.animVp ? this.animVp.ty : vp.y;
+    const baseS = this.animVp ? this.animVp.ts : vp.scale;
+    const nextScale = this.clampScale(baseS * factor);
+    const ratio = nextScale / baseS;
+    const tx = px - (px - baseX) * ratio;
+    const ty = py - (py - baseY) * ratio;
+    this.animateViewportTo(tx, ty, nextScale, 160);
   }
 
   fitView() {
     const nodes = this.engine.getLiveNodes();
-    const vp = this.getViewport();
     if (!nodes.length) {
-      vp.x = 80; vp.y = 80; vp.scale = 1;
-      this.scheduleRender();
+      this.animateViewportTo(80, 80, this.clampScale(1), 200);
       return;
     }
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -137,18 +231,25 @@ export class CanvasController {
     const pad = 72;
     const bw = Math.max(220, maxX - minX);
     const bh = Math.max(120, maxY - minY);
-    const scale = Math.max(0.35, Math.min(1.25, Math.min((rect.width - pad * 2) / bw, (rect.height - pad * 2) / bh)));
-    vp.scale = scale;
-    vp.x = rect.width / 2 - ((minX + maxX) / 2) * scale;
-    vp.y = rect.height / 2 - ((minY + maxY) / 2) * scale;
-    this.scheduleRender();
+    const scale = Math.max(0.35, Math.min(Math.min(this.getMaxScale(), 1.25), Math.min((rect.width - pad * 2) / bw, (rect.height - pad * 2) / bh)));
+    const tx = rect.width / 2 - ((minX + maxX) / 2) * scale;
+    const ty = rect.height / 2 - ((minY + maxY) / 2) * scale;
+    this.animateViewportTo(tx, ty, scale, 220);
   }
 
-  panToWorld(wx, wy) {
+  panToWorld(wx, wy, smooth = true) {
     const rect = this.els.stage.getBoundingClientRect();
     const vp = this.getViewport();
-    vp.x = rect.width / 2 - wx * vp.scale;
-    vp.y = rect.height / 2 - wy * vp.scale;
+    const tx = rect.width / 2 - wx * vp.scale;
+    const ty = rect.height / 2 - wy * vp.scale;
+    if (smooth) {
+      this.animateViewportTo(tx, ty, vp.scale, 200);
+      return;
+    }
+    this.cancelAnim();
+    vp.x = tx;
+    vp.y = ty;
+    this.markMotion();
     this.scheduleRender();
   }
 
@@ -201,6 +302,7 @@ export class CanvasController {
 
     st.addEventListener("wheel", (e) => {
       e.preventDefault();
+      this.cancelAnim();
       if (e.ctrlKey || e.metaKey) {
         const factor = Math.exp(-e.deltaY * 0.008);
         this.zoomAt(factor, e.clientX, e.clientY);
@@ -208,6 +310,7 @@ export class CanvasController {
         const vp = this.getViewport();
         vp.x -= e.deltaX;
         vp.y -= e.deltaY;
+        this.markMotion();
         this.scheduleRender();
       }
     }, { passive: false });
@@ -215,6 +318,7 @@ export class CanvasController {
     st.addEventListener("pointerdown", (e) => {
       if (e.button === 2) return;
       if (e.target.closest("button, input, textarea, .zoom-hud, .minimap-box, .bottom-dock")) return;
+      this.cancelAnim();
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
       if (this.pointers.size === 2) {
@@ -308,13 +412,14 @@ export class CanvasController {
         const midY = (pts[0].y + pts[1].y) / 2;
         const rect = st.getBoundingClientRect();
         const vp = this.getViewport();
-        const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, this.pinch.startScale * (dist / this.pinch.dist)));
+        const nextScale = this.clampScale(this.pinch.startScale * (dist / this.pinch.dist));
         const ratio = nextScale / this.pinch.startScale;
         const ox = this.pinch.midX - rect.left;
         const oy = this.pinch.midY - rect.top;
         vp.scale = nextScale;
         vp.x = (midX - rect.left) - (ox - this.pinch.startX) * ratio;
         vp.y = (midY - rect.top) - (oy - this.pinch.startY) * ratio;
+        this.markMotion();
         this.scheduleRender();
         return;
       }
@@ -438,6 +543,7 @@ export class CanvasController {
           const vp = this.getViewport();
           vp.x = this.pan.vpX + dx;
           vp.y = this.pan.vpY + dy;
+          this.markMotion();
           this.scheduleRender();
         }
       }
@@ -559,6 +665,15 @@ export class CanvasController {
       endPointer(e);
     });
     window.addEventListener("blur", () => this.cleanDrag());
+    window.addEventListener("resize", () => {
+      const vp = this.getViewport();
+      const maxS = this.getMaxScale();
+      if (vp.scale > maxS) {
+        vp.scale = maxS;
+        this.applyViewport(true);
+        if (this.hooks.onTransform) this.hooks.onTransform();
+      }
+    });
     document.addEventListener("visibilitychange", () => { if (document.hidden) this.cleanDrag(); });
   }
 }

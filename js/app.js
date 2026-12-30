@@ -1,10 +1,10 @@
-import { SEMANTIC_COLORS, createInitialState, sanitizeEdgeProps, uid } from './data.js?v=v4';
-import { putBlob, uploadToCloudinary } from './idb.js?v=v4';
-import { NotesEngine } from './engine.js?v=v4';
-import { getCurrentUser, loadLocalState, saveLocalState, signInGoogle, syncWithCloud } from './net.js?v=v4';
-import { compileBoardMarkdown } from './export.js?v=v4';
-import { CanvasController } from './canvas.js?v=v4';
-import { WhiteboardView, makeIcon, setBtnContent } from './view.js?v=v4';
+import { SEMANTIC_COLORS, createInitialState, sanitizeEdgeProps, uid } from './data.js?v=v5';
+import { putBlob, uploadToCloudinary } from './idb.js?v=v5';
+import { NotesEngine } from './engine.js?v=v5';
+import { getCurrentUser, loadLocalState, saveLocalState, signInGoogle, syncWithCloud } from './net.js?v=v5';
+import { compileBoardMarkdown } from './export.js?v=v5';
+import { CanvasController } from './canvas.js?v=v5';
+import { WhiteboardView, makeIcon, setBtnContent } from './view.js?v=v5';
 
 const els = {
   sidebar: document.getElementById("sidebar"),
@@ -379,6 +379,7 @@ function initIconsAndBindings() {
   setBtnContent(document.getElementById("btnConnect"), "link", "聯繫線");
   setBtnContent(document.getElementById("btnAddFile"), "plus", "新增檔案");
   setBtnContent(document.getElementById("btnAddFrame"), "frame", "分區框");
+  setBtnContent(document.getElementById("btnImportAI"), "import", "匯入AI");
   setBtnContent(document.getElementById("btnExportAI"), "export", "匯出AI分析");
 
   document.getElementById("btnSidebarToggle").addEventListener("click", () => {
@@ -429,10 +430,97 @@ function initIconsAndBindings() {
       acts.className = "modal-actions";
       const ok = document.createElement("button");
       ok.type = "button"; ok.className = "dock-btn accent"; ok.textContent = "建立科目";
-      ok.addEventListener("click", () => { if (engine.addBoard(inp.value)) { closeModal(); closeSidebarOnTablet(); } });
+      const submitAdd = () => { if (engine.addBoard(inp.value)) { closeModal(); closeSidebarOnTablet(); } };
+      ok.addEventListener("click", submitAdd);
+      inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); submitAdd(); } });
       acts.appendChild(ok);
       card.append(inp, acts);
       setTimeout(() => inp.focus(), 20);
+    });
+  });
+
+  function openEditBoardModal(bid) {
+    const b = engine.getBoard(bid);
+    if (!b || b.deletedAt) return;
+    openModal("科目設定", (card) => {
+      const inp = document.createElement("input");
+      inp.className = "modal-input";
+      inp.value = b.name;
+      inp.maxLength = 32;
+      inp.placeholder = "科目名稱";
+      const acts = document.createElement("div");
+      acts.className = "modal-actions";
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "chip-btn btn-danger";
+      const canDel = engine.getLiveBoards().length > 1;
+      del.disabled = !canDel;
+      del.textContent = canDel ? "刪除科目" : "最少留 1 科";
+      let confirmDel = false;
+      del.addEventListener("click", () => {
+        if (!canDel) return;
+        if (!confirmDel) {
+          confirmDel = true;
+          del.textContent = "確認刪除";
+          return;
+        }
+        if (engine.deleteBoard(bid)) { closeModal(); toast("已刪除科目"); }
+      });
+      const save = () => {
+        if (engine.renameBoard(bid, inp.value)) { closeModal(); toast("已更新科目"); }
+      };
+      const ok = document.createElement("button");
+      ok.type = "button"; ok.className = "dock-btn accent"; ok.textContent = "儲存";
+      ok.addEventListener("click", save);
+      inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); save(); } });
+      acts.append(del, ok);
+      card.append(inp, acts);
+      setTimeout(() => inp.focus(), 20);
+    });
+  }
+  view.handlers.onEditBoard = openEditBoardModal;
+
+  document.getElementById("btnImportAI").addEventListener("click", () => {
+    openModal("匯入 Gemini JSON (notes-board-import/v1)", (card) => {
+      const ta = document.createElement("textarea");
+      ta.className = "export-pre";
+      ta.placeholder = "貼上 Gemini 輸出嘅 JSON（支援 board / node / flow）...";
+      const errLine = document.createElement("div");
+      errLine.style.color = "var(--red)";
+      errLine.style.fontSize = "12.5px";
+      errLine.style.minHeight = "18px";
+      const acts = document.createElement("div");
+      acts.className = "modal-actions";
+      const pasteBtn = document.createElement("button");
+      pasteBtn.type = "button"; pasteBtn.className = "chip-btn"; pasteBtn.textContent = "從剪貼簿貼上";
+      pasteBtn.addEventListener("click", async () => {
+        try {
+          ta.value = await navigator.clipboard.readText();
+          errLine.textContent = "";
+        } catch (_) { ta.focus(); errLine.textContent = "瀏覽器限制讀取剪貼簿，請直接 Ctrl+V"; }
+      });
+      const ok = document.createElement("button");
+      ok.type = "button"; ok.className = "dock-btn accent"; ok.textContent = "匯入白板";
+      ok.addEventListener("click", () => {
+        try {
+          const pt = getViewportCenter();
+          const res = engine.importGeminiPayload(ta.value, { anchorX: Math.round(pt.x), anchorY: Math.round(pt.y) });
+          closeModal();
+          closeSidebarOnTablet();
+          if (res.mode === "board" || res.mode === "flow") {
+            setTimeout(() => canvas.fitView(), 30);
+          } else if (res.firstNodeId) {
+            const n = engine.getBoard().nodes[res.firstNodeId];
+            if (n) canvas.panToWorld(n.x + (n.w || 220) / 2, n.y + (n.h || 112) / 2, true);
+          }
+          toast(res.mode === "board" ? ("已建立科目：" + res.boardName) : ("已匯入 " + res.nodeCount + " 節點 / " + res.edgeCount + " 連線"));
+        } catch (err) {
+          errLine.textContent = String(err && err.message || err);
+        }
+      });
+      acts.append(pasteBtn, ok);
+      card.append(ta, errLine, acts);
+      setTimeout(() => ta.focus(), 20);
     });
   });
 
@@ -514,13 +602,46 @@ function initIconsAndBindings() {
     } catch (_) { toast("JSON 格式錯誤"); }
   });
 
-  els.minimapBox.addEventListener("click", (e) => {
+  let miniDragId = null;
+  let miniRaf = 0;
+  let miniPt = null;
+  const applyMiniPan = (clientX, clientY) => {
     if (!view.minimapBounds) return;
-    const r = els.minimapBox.getBoundingClientRect();
-    const wx = (e.clientX - r.left) / view.minimapBounds.scale + view.minimapBounds.minX;
-    const wy = (e.clientY - r.top) / view.minimapBounds.scale + view.minimapBounds.minY;
-    canvas.panToWorld(wx, wy);
+    const r = (els.minimapCanvas || els.minimapBox).getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const wx = (clientX - r.left) / view.minimapBounds.scale + view.minimapBounds.minX;
+    const wy = (clientY - r.top) / view.minimapBounds.scale + view.minimapBounds.minY;
+    canvas.panToWorld(wx, wy, false);
+  };
+  els.minimapBox.addEventListener("pointerdown", (e) => {
+    if (!view.minimapBounds) return;
+    e.preventDefault();
+    e.stopPropagation();
+    miniDragId = e.pointerId;
+    els.minimapBox.classList.add("dragging");
+    try { els.minimapBox.setPointerCapture(e.pointerId); } catch (_) {}
+    applyMiniPan(e.clientX, e.clientY);
   });
+  els.minimapBox.addEventListener("pointermove", (e) => {
+    if (miniDragId !== e.pointerId) return;
+    e.preventDefault();
+    miniPt = { x: e.clientX, y: e.clientY };
+    if (miniRaf) return;
+    miniRaf = requestAnimationFrame(() => {
+      miniRaf = 0;
+      if (miniPt) applyMiniPan(miniPt.x, miniPt.y);
+    });
+  });
+  const endMiniDrag = (e) => {
+    if (miniDragId !== e.pointerId) return;
+    if (miniRaf) { cancelAnimationFrame(miniRaf); miniRaf = 0; }
+    miniPt = null;
+    miniDragId = null;
+    els.minimapBox.classList.remove("dragging");
+    try { els.minimapBox.releasePointerCapture(e.pointerId); } catch (_) {}
+  };
+  els.minimapBox.addEventListener("pointerup", endMiniDrag);
+  els.minimapBox.addEventListener("pointercancel", endMiniDrag);
 
   els.searchInput.addEventListener("input", () => {
     const q = els.searchInput.value.trim();
@@ -605,6 +726,7 @@ initIconsAndBindings();
 applyUiMode(localStorage.getItem("notes_ui_mode") || "tablet");
 applyTheme(localStorage.getItem("notes_theme") || "dark");
 syncToolbarState();
+canvas.applyViewport(true);
 view.renderAll();
 
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {

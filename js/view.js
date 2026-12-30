@@ -1,5 +1,5 @@
-import { getBlob } from './idb.js?v=v4';
-import { SEMANTIC_COLORS, sanitizeCloudUrl, sanitizeEdgeProps } from './data.js?v=v4';
+import { getBlob } from './idb.js?v=v5';
+import { SEMANTIC_COLORS, sanitizeCloudUrl, sanitizeEdgeProps } from './data.js?v=v5';
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -30,7 +30,9 @@ const ICON_PATHS = {
   focus: [["circle", { cx: 12, cy: 12, r: 3 }], ["path", { d: "M12 2v3M12 19v3M2 12h3M19 12h3" }]],
   lock: [["rect", { x: 4, y: 11, width: 16, height: 10, rx: 2 }], ["path", { d: "M8 11V7a4 4 0 0 1 8 0v4" }]],
   unlock: [["rect", { x: 4, y: 11, width: 16, height: 10, rx: 2 }], ["path", { d: "M8 11V7a4 4 0 0 1 7.7-1.5" }]],
-  edit: [["path", { d: "M12 20h9" }], ["path", { d: "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" }]]
+  edit: [["path", { d: "M12 20h9" }], ["path", { d: "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" }]],
+  more: [["circle", { cx: 12, cy: 5, r: 1.5 }], ["circle", { cx: 12, cy: 12, r: 1.5 }], ["circle", { cx: 12, cy: 19, r: 1.5 }]],
+  import: [["path", { d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" }], ["polyline", { points: "14 2 14 8 20 8" }], ["path", { d: "M12 12v6M9 15l3 3 3-3" }]]
 };
 
 export function makeIcon(name, size = 17) {
@@ -201,23 +203,36 @@ export class WhiteboardView {
     const keep = new Set();
     for (const b of live) {
       keep.add(b.id);
-      let btn = existing.get(b.id);
-      if (!btn) {
-        btn = document.createElement("button");
+      let row = existing.get(b.id);
+      if (!row) {
+        row = document.createElement("div");
+        row.className = "board-row";
+        row.dataset.id = b.id;
+        const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "board-item";
-        btn.dataset.id = b.id;
         const nameSp = document.createElement("span");
         nameSp.className = "board-name";
         const cntSp = document.createElement("span");
         cntSp.className = "board-cnt";
         btn.append(nameSp, cntSp);
         btn.addEventListener("click", () => this.handlers.onSelectBoard(b.id));
-        list.appendChild(btn);
+        const moreBtn = document.createElement("button");
+        moreBtn.type = "button";
+        moreBtn.className = "board-more-btn";
+        moreBtn.setAttribute("aria-label", "科目設定或刪除");
+        moreBtn.appendChild(makeIcon("more", 15));
+        moreBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (this.handlers.onEditBoard) this.handlers.onEditBoard(b.id);
+        });
+        row.append(btn, moreBtn);
+        list.appendChild(row);
       }
+      const btn = row.querySelector(".board-item");
       btn.classList.toggle("active", b.id === activeId);
-      btn.querySelector(".board-name").textContent = b.name;
-      btn.querySelector(".board-cnt").textContent = String(this.engine.getLiveNodes(b).length);
+      row.querySelector(".board-name").textContent = b.name;
+      row.querySelector(".board-cnt").textContent = String(this.engine.getLiveNodes(b).length);
     }
     for (const [id, el] of existing.entries()) { if (!keep.has(id)) el.remove(); }
     const activeBoard = this.engine.getBoard();
@@ -342,7 +357,7 @@ export class WhiteboardView {
         layer.appendChild(card);
       }
 
-      card.style.transform = "translate3d(" + n.x + "px," + n.y + "px,0)";
+      card.style.transform = "translate(" + n.x + "px," + n.y + "px)";
       card.dataset.mastery = n.mastery || "none";
       if (n.color) card.dataset.color = n.color; else card.removeAttribute("data-color");
       const cnt = (n.items || []).length;
@@ -518,8 +533,11 @@ export class WhiteboardView {
     const vy = (-vp.y / vp.scale - minY) * scale;
     const vw = (st.width / vp.scale) * scale;
     const vh = (st.height / vp.scale) * scale;
-    ctx.strokeStyle = "#2f6f5e";
-    ctx.lineWidth = 1.5;
+    const isDark = document.documentElement.dataset.theme === "dark";
+    ctx.fillStyle = isDark ? "rgba(91, 196, 158, 0.14)" : "rgba(47, 111, 94, 0.12)";
+    ctx.fillRect(vx, vy, vw, vh);
+    ctx.strokeStyle = isDark ? "#5bc49e" : "#2f6f5e";
+    ctx.lineWidth = 1.6;
     ctx.strokeRect(vx, vy, vw, vh);
   }
 

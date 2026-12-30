@@ -174,4 +174,58 @@ test('11. Edge 5-props & validateBackupPayload sanitize invalid enums/colors', (
   assert.equal(clean.boards.CHIN.frames.f1.h, 140);
 });
 
+test('12. notes-board-import/v1 handles board/flow/node, sanitizes enums & supports 1-step Undo', () => {
+  const eng = new NotesEngine(createInitialState(1000));
+  const flowJson = [
+    '```json',
+    JSON.stringify({
+      format: 'notes-board-import/v1',
+      mode: 'flow',
+      frames: [{ key: 'f1', title: 'Unit 1', color: 'bad_c', x: 0, y: 0, w: 80, h: 90 }],
+      nodes: [
+        { key: 'a', title: 'A', mastery: 'red', color: 'blue', frameKey: 'f1', x: 20, y: 40, items: [{ type: 'photo', name: 'Evil', text: '{{key}}', rawBase64: 'AAA', cloudUrl: 'javascript:alert(1)' }] },
+        { key: 'b', title: 'B', mastery: 'invalid', color: 'neon', frameKey: 'missing', x: 320, y: 40, items: [{ type: 'text', name: 'Note', text: 'Body' }] }
+      ],
+      edges: [{ from: 'a', to: 'b', label: '因果', style: 'elbow', dash: 'dashed', arrow: 'both', color: 'purple' }, { from: 'a', to: 'ghost', label: 'drop' }]
+    }),
+    '```'
+  ].join('\n');
+  const res = eng.importGeminiPayload(flowJson, { anchorX: 100, anchorY: 100 });
+  assert.equal(res.mode, 'flow');
+  assert.equal(res.frameCount, 1);
+  assert.equal(res.nodeCount, 2);
+  assert.equal(res.edgeCount, 1);
+  const importedNode = eng.getBoard().nodes[res.firstNodeId];
+  assert.equal(importedNode.items[0].type, 'text');
+  assert.equal(importedNode.items[0].cloudUrl, '');
+  assert.equal(importedNode.items[0].rawBase64, undefined);
+  const f = eng.getBoard().frames[importedNode.frameId];
+  assert.equal(f.color, 'slate');
+  assert.equal(f.w, 220);
+  assert.equal(eng.undo(), true);
+  assert.equal(eng.getLiveNodes().length, 2);
+  const bRes = eng.importGeminiPayload(JSON.stringify({
+    format: 'notes-board-import/v1', mode: 'board', boardName: 'ICT_New',
+    nodes: [{ key: 'n1', title: 'HTML', mastery: 'yellow', items: [{ type: 'text', name: 'Tag', text: '<div>' }] }]
+  }));
+  assert.equal(bRes.mode, 'board');
+  assert.equal(eng.getLiveNodes(eng.getBoard('CHIN')).length, 2);
+  assert.equal(eng.getLiveNodes(eng.getBoard(bRes.boardId)).length, 1);
+});
+
+test('13. renameBoard & deleteBoard soft-delete with last-board guard & Undo', () => {
+  const eng = new NotesEngine(createInitialState(1000));
+  const tmpB = eng.addBoard('xcv x');
+  assert.equal(eng.renameBoard(tmpB.id, 'ICT'), true);
+  assert.equal(eng.getBoard(tmpB.id).name, 'ICT');
+  assert.equal(eng.deleteBoard(tmpB.id), true);
+  assert.ok(eng.getBoard(tmpB.id).deletedAt > 0);
+  assert.equal(eng.getLiveBoards().some((b) => b.id === tmpB.id), false);
+  assert.equal(eng.undo(), true);
+  assert.equal(eng.getBoard(tmpB.id).deletedAt, 0);
+  for (const b of eng.getLiveBoards().slice(0, -1)) eng.deleteBoard(b.id);
+  const last = eng.getLiveBoards()[0];
+  assert.equal(eng.deleteBoard(last.id), false);
+});
+
 console.log('ALL ' + passed + ' TESTS PASSED.');

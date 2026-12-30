@@ -93,6 +93,17 @@ if (!appSrcChk.includes("isComposing") || !appSrcChk.includes('meta[name="theme-
   errors.push("js/app.js missing IME isComposing guard or theme-color sync");
 }
 
+if (!dataSrcChk.includes("parseImportPayload")) {
+  errors.push("js/data.js missing parseImportPayload adapter");
+}
+const canvasSrcChk = read("js/canvas.js");
+if (!canvasSrcChk.includes("getMaxScale") || !appSrcChk.includes("btnImportAI") || !appSrcChk.includes("pointermove")) {
+  errors.push("v5 guard failed: missing dynamic getMaxScale, btnImportAI, or minimap pointermove drag");
+}
+if (/\.world-layer\s*\{[^}]*will-change\s*:\s*transform/i.test(cssClean)) {
+  errors.push("Permanent will-change on .world-layer causes zoom blur");
+}
+
 if (errors.length) {
   console.error("VALIDATE FAILED (" + errors.length + "):");
   for (const err of errors) console.error("  [FAIL] " + err);
