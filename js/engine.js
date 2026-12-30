@@ -1,4 +1,5 @@
-import { cloneData, createEmptyBoard, createInitialState, mergeAllBoards, parseImportPayload, sanitizeColor, sanitizeEdgeProps, uid, validateBackupPayload, NODE_LAYOUT_W, NODE_LAYOUT_H, estimateEdgeLabelWidth, edgeLabelGap, computeEdgeMidpoint, auditBoardClearance } from './data.js?v=v7';
+import { cloneData, createEmptyBoard, createInitialState, mergeAllBoards, parseImportPayload, sanitizeColor, sanitizeEdgeProps, uid, validateBackupPayload, NODE_LAYOUT_W, NODE_LAYOUT_H, estimateEdgeLabelWidth, edgeLabelGap, computeEdgeMidpoint, auditBoardClearance } from './data.js?v=v8';
+import { DAILY_CAP_PER_BOARD, buildStudyQueue, getLocalDayKey, reviewNodeFsrs, sanitizeHqas, sanitizeSrsState, sanitizeStudyLog } from './study.js?v=v8';
 
 export const MAX_HISTORY = 20;
 
@@ -19,7 +20,13 @@ export class NotesEngine {
       selfTestMask: false,
       searchQuery: '',
       sceneMode: 'build',
-      searchAllBoards: false
+      searchAllBoards: false,
+      focusFrameId: null,
+      studyActive: false,
+      studyNodeId: null,
+      studyFrameId: null,
+      ttsLang: 'zh-HK',
+      timerMode: 'off'
     };
   }
 
@@ -93,6 +100,9 @@ export class NotesEngine {
     this.ui.selectedNodeIds.clear();
     this.ui.activeNodeId = null;
     this.ui.focusNodeId = null;
+    this.ui.focusFrameId = null;
+    this.ui.studyNodeId = null;
+    this.ui.studyFrameId = null;
     this.ui.connectFromId = null;
     this.emit("board");
     return true;
@@ -107,6 +117,9 @@ export class NotesEngine {
     this.state.activeBoardId = id;
     this.ui.activeNodeId = null;
     this.ui.focusNodeId = null;
+    this.ui.focusFrameId = null;
+    this.ui.studyNodeId = null;
+    this.ui.studyFrameId = null;
     this.emit("board");
     return this.state.boards[id];
   }
@@ -136,6 +149,9 @@ export class NotesEngine {
       this.ui.selectedNodeIds.clear();
       this.ui.activeNodeId = null;
       this.ui.focusNodeId = null;
+      this.ui.focusFrameId = null;
+      this.ui.studyNodeId = null;
+      this.ui.studyFrameId = null;
       this.ui.connectFromId = null;
     }
     this.emit("board");
@@ -155,6 +171,9 @@ export class NotesEngine {
       this.ui.selectedNodeIds.clear();
       this.ui.activeNodeId = null;
       this.ui.focusNodeId = null;
+      this.ui.focusFrameId = null;
+      this.ui.studyNodeId = null;
+      this.ui.studyFrameId = null;
       this.ui.connectFromId = null;
     } else {
       targetBoard = this.getBoard();
@@ -207,6 +226,8 @@ export class NotesEngine {
         mastery: n.mastery,
         color: n.color,
         frameId: (n.frameKey && frameKeyMap.has(n.frameKey)) ? frameKeyMap.get(n.frameKey) : null,
+        srs: n.hc ? { s: 0, d: 0, due: now, last: now, reps: 0, lapses: 1, hc: true, lastGrade: 1, lastDay: getLocalDayKey(now) } : null,
+        hqas: sanitizeHqas(n.hqas),
         updatedAt: now,
         deletedAt: 0,
         items: n.items.map((it) => ({
@@ -287,6 +308,8 @@ export class NotesEngine {
       color: opts.color ? sanitizeColor(opts.color, "") : "",
       pinned: Boolean(opts.pinned),
       frameId: opts.frameId || null,
+      srs: sanitizeSrsState(opts.srs),
+      hqas: sanitizeHqas(opts.hqas),
       updatedAt: now,
       deletedAt: 0,
       items: [firstItem]
@@ -995,15 +1018,136 @@ export class NotesEngine {
     return hits;
   }
 
+  recordStudyReview(nodeId, grade, opts = {}) {
+    const b = this.getBoard();
+    const n = b && b.nodes[nodeId];
+    if (!n || n.deletedAt) return null;
+    const g = grade === 1 ? 1 : 3;
+    const now = Number.isFinite(opts.now) ? Math.round(opts.now) : Date.now();
+    this.pushHistory();
+    const res = reviewNodeFsrs(n.srs, g, { now, hc: opts.hc });
+    n.srs = res.srs;
+    n.mastery = res.suggestedMastery;
+    n.updatedAt = now;
+    const today = getLocalDayKey(now);
+    const curLog = sanitizeStudyLog(b.studyLog);
+    const prevCount = curLog.day === today ? curLog.count : 0;
+    const nextCount = opts.countTowardCap === false ? prevCount : (prevCount + 1);
+    b.studyLog = { day: today, count: nextCount };
+    this.touchBoard(b);
+    this.emit("study");
+    return { node: n, srs: res.srs, intervalDays: res.intervalDays, doneToday: nextCount, cap: DAILY_CAP_PER_BOARD };
+  }
+
+  toggleNodeHc(nodeId, forcedVal) {
+    const b = this.getBoard();
+    const n = b && b.nodes[nodeId];
+    if (!n || n.deletedAt) return false;
+    const now = Date.now();
+    const prev = sanitizeSrsState(n.srs);
+    const nextHc = forcedVal !== undefined ? Boolean(forcedVal) : !(prev && prev.hc);
+    this.pushHistory();
+    n.srs = {
+      s: prev ? prev.s : 0,
+      d: prev ? prev.d : 0,
+      due: nextHc ? now : (prev ? prev.due : 0),
+      last: prev ? prev.last : now,
+      reps: prev ? prev.reps : 0,
+      lapses: prev ? (prev.lapses + (nextHc && !prev.hc ? 1 : 0)) : (nextHc ? 1 : 0),
+      hc: nextHc,
+      lastGrade: nextHc ? 1 : (prev ? prev.lastGrade : 0),
+      lastDay: getLocalDayKey(now)
+    };
+    if (nextHc) n.mastery = 'red';
+    n.updatedAt = now;
+    this.touchBoard(b);
+    this.emit("study");
+    return nextHc;
+  }
+
+  addHqa(nodeId, q = "", a = "") {
+    const b = this.getBoard();
+    const n = b && b.nodes[nodeId];
+    if (!n || n.deletedAt) return null;
+    if (!Array.isArray(n.hqas)) n.hqas = [];
+    if (n.hqas.length >= 20) return null;
+    this.pushHistory();
+    const entry = { id: uid("hq"), q: String(q || "").trim().slice(0, 160), a: String(a || "").trim().slice(0, 600) };
+    n.hqas.push(entry);
+    n.updatedAt = Date.now();
+    this.touchBoard(b);
+    this.emit("stack");
+    return entry;
+  }
+
+  updateHqa(nodeId, hqaId, patch = {}, recordHistory = false) {
+    const b = this.getBoard();
+    const n = b && b.nodes[nodeId];
+    if (!n || n.deletedAt || !Array.isArray(n.hqas)) return false;
+    const entry = n.hqas.find((x) => x.id === hqaId);
+    if (!entry) return false;
+    if (recordHistory) this.pushHistory();
+    if (patch.q !== undefined) entry.q = String(patch.q || "").slice(0, 160);
+    if (patch.a !== undefined) entry.a = String(patch.a || "").slice(0, 600);
+    n.updatedAt = Date.now();
+    this.touchBoard(b);
+    this.emit("item");
+    return true;
+  }
+
+  deleteHqa(nodeId, hqaId) {
+    const b = this.getBoard();
+    const n = b && b.nodes[nodeId];
+    if (!n || n.deletedAt || !Array.isArray(n.hqas)) return false;
+    const next = n.hqas.filter((x) => x.id !== hqaId);
+    if (next.length === n.hqas.length) return false;
+    this.pushHistory();
+    n.hqas = next;
+    n.updatedAt = Date.now();
+    this.touchBoard(b);
+    this.emit("stack");
+    return true;
+  }
+
+  getStudyQueue(opts = {}) {
+    return buildStudyQueue(this.getBoard(), { ...opts, frameId: opts.frameId !== undefined ? opts.frameId : this.ui.studyFrameId });
+  }
+
+  getTourFrames(board = this.getBoard()) {
+    return this.getLiveFrames(board).sort((a, b) => (a.y - b.y) || (a.x - b.x));
+  }
+
+  stepFrameTour(dir = 1) {
+    const frames = this.getTourFrames();
+    if (!frames.length) { this.ui.focusFrameId = null; return null; }
+    const curIdx = frames.findIndex((f) => f.id === this.ui.focusFrameId);
+    const nextIdx = curIdx === -1 ? 0 : (curIdx + (dir < 0 ? -1 : 1) + frames.length) % frames.length;
+    const target = frames[nextIdx];
+    this.ui.focusNodeId = null;
+    this.ui.focusFrameId = target.id;
+    this.emit("focus");
+    return target;
+  }
+
   getFocusSet() {
     const fid = this.ui.focusNodeId;
-    if (!fid) return null;
-    const set = new Set([fid]);
-    for (const e of this.getLiveEdges()) {
-      if (e.from === fid) set.add(e.to);
-      if (e.to === fid) set.add(e.from);
+    if (fid) {
+      const set = new Set([fid]);
+      for (const e of this.getLiveEdges()) {
+        if (e.from === fid) set.add(e.to);
+        if (e.to === fid) set.add(e.from);
+      }
+      return set;
     }
-    return set;
+    const frameId = this.ui.focusFrameId;
+    if (frameId) {
+      const set = new Set();
+      for (const n of this.getLiveNodes()) {
+        if (n.frameId === frameId) set.add(n.id);
+      }
+      return set;
+    }
+    return null;
   }
 
   exportState() {

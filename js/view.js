@@ -1,5 +1,6 @@
-import { getBlob } from './idb.js?v=v7';
-import { SEMANTIC_COLORS, NODE_LAYOUT_W, NODE_LAYOUT_H, sanitizeCloudUrl, sanitizeEdgeProps, estimateEdgeLabelWidth, splitTitleBadge } from './data.js?v=v7';
+import { getBlob } from './idb.js?v=v8';
+import { SEMANTIC_COLORS, NODE_LAYOUT_W, NODE_LAYOUT_H, sanitizeCloudUrl, sanitizeEdgeProps, estimateEdgeLabelWidth, splitTitleBadge } from './data.js?v=v8';
+import { DAY_MS, TTS_LANGS, createSpeechQueue, sanitizeHqas, sanitizeSrsState, splitSpeechSentences } from './study.js?v=v8';
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -10,6 +11,7 @@ const ICON_PATHS = {
   magnet: [["path", { d: "m6 15-4-4 6.75-6.77a7.79 7.79 0 0 1 11 11L13 22l-4-4 6.39-6.36a2.14 2.14 0 0 0-3-3L6 15" }]],
   box: [["rect", { x: 3, y: 3, width: 18, height: 18, rx: 2, "stroke-dasharray": "4 3" }]],
   filter: [["polygon", { points: "22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" }]],
+  eye: [["path", { d: "M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" }], ["circle", { cx: 12, cy: 12, r: 3 }]],
   eyeOff: [["path", { d: "M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" }], ["path", { d: "M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" }], ["path", { d: "M14.12 14.12a3 3 0 1 1-4.24-4.24" }], ["line", { x1: 1, y1: 1, x2: 23, y2: 23 }]],
   tablet: [["rect", { x: 4, y: 2, width: 16, height: 20, rx: 2 }], ["line", { x1: 12, y1: 18, x2: 12.01, y2: 18 }]],
   desktop: [["rect", { x: 2, y: 3, width: 20, height: 14, rx: 2 }], ["line", { x1: 8, y1: 21, x2: 16, y2: 21 }], ["line", { x1: 12, y1: 17, x2: 12, y2: 21 }]],
@@ -36,9 +38,19 @@ const ICON_PATHS = {
   pin: [["path", { d: "M12 17v5" }], ["path", { d: "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 1 1 0 0 0 0-2H8a1 1 0 0 0 0 2 1 1 0 0 1 1 1z" }]],
   chevronDown: [["polyline", { points: "6 9 12 15 18 9" }]],
   chevronRight: [["polyline", { points: "9 18 15 12 9 6" }]],
+  chevronLeft: [["polyline", { points: "15 18 9 12 15 6" }]],
   sliders: [["line", { x1: 4, y1: 6, x2: 20, y2: 6 }], ["line", { x1: 4, y1: 12, x2: 20, y2: 12 }], ["line", { x1: 4, y1: 18, x2: 20, y2: 18 }], ["circle", { cx: 8, cy: 6, r: 2 }], ["circle", { cx: 16, cy: 12, r: 2 }], ["circle", { cx: 10, cy: 18, r: 2 }]],
-  ai: [["path", { d: "M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z" }]]
+  ai: [["path", { d: "M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z" }]],
+  play: [["polygon", { points: "6 4 20 12 6 20 6 4" }]],
+  stop: [["rect", { x: 6, y: 6, width: 12, height: 12, rx: 1.5 }]],
+  clock: [["circle", { cx: 12, cy: 12, r: 9 }], ["polyline", { points: "12 7 12 12 15.5 14" }]],
+  layers: [["polygon", { points: "12 2 2 7 12 12 22 7 12 2" }], ["polyline", { points: "2 17 12 22 22 17" }], ["polyline", { points: "2 12 12 17 22 12" }]],
+  book: [["path", { d: "M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" }], ["path", { d: "M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" }]],
+  alert: [["circle", { cx: 12, cy: 12, r: 9 }], ["line", { x1: 12, y1: 8, x2: 12, y2: 12 }], ["line", { x1: 12, y1: 16, x2: 12.01, y2: 16 }]]
 };
+
+const COLOR_LABELS = { slate: "岩灰", blue: "靛藍", purple: "煙紫", rose: "莓紅", amber: "琥珀", sage: "苔綠" };
+const TTS_LABELS = { "zh-HK": "粵", "zh-TW": "國", "en-US": "EN" };
 
 export function makeIcon(name, size = 17) {
   const svg = document.createElementNS(SVG_NS, "svg");
@@ -86,8 +98,6 @@ export function setPopoverRow(btn, iconName, label, valText, isActive = false) {
   }
   btn.classList.toggle("active", Boolean(isActive));
 }
-
-const COLOR_LABELS = { slate: '岩灰', blue: '靛藍', purple: '煙紫', rose: '莓紅', amber: '琥珀', sage: '苔綠' };
 
 function computeEdgeGeometry(a, z, style) {
   const aw = NODE_LAYOUT_W, ah = Math.max(NODE_LAYOUT_H, Number(a.h) || NODE_LAYOUT_H);
@@ -159,6 +169,14 @@ function arrowPathD(x, y, angle, size = 9) {
          " L " + (x + Math.cos(a2) * size).toFixed(1) + " " + (y + Math.sin(a2) * size).toFixed(1);
 }
 
+function formatDueBrief(srs, now) {
+  if (!srs || !srs.reps || !srs.due) return "未排程";
+  const diffMs = srs.due - now;
+  if (diffMs <= 0) return "到期";
+  if (diffMs < DAY_MS) return "今日";
+  return Math.max(1, Math.round(diffMs / DAY_MS)) + "日後";
+}
+
 export class WhiteboardView {
   constructor(engine, els, handlers) {
     this.engine = engine;
@@ -167,11 +185,29 @@ export class WhiteboardView {
     this.blobUrlCache = new Map();
     this.drawMaskItemId = null;
     this.expandedItemIds = new Set();
+    this.expandedHqaIds = new Set();
+    this.maskStateMap = new Map();
     this.lastDrawerNodeId = null;
+    this.speech = createSpeechQueue();
+    this.activeTtsReset = null;
   }
 
   expandItem(itemId) {
     if (itemId) this.expandedItemIds.add(itemId);
+  }
+
+  stopSpeech() {
+    if (this.speech) this.speech.stop();
+    if (this.activeTtsReset) { this.activeTtsReset(); this.activeTtsReset = null; }
+  }
+
+  getMaskState(itemId) {
+    let st = this.maskStateMap.get(itemId);
+    if (!st) {
+      st = { revealed: new Set(), stepIdx: 0, stepMode: false };
+      this.maskStateMap.set(itemId, st);
+    }
+    return st;
   }
 
   async resolveMediaUrl(item) {
@@ -267,6 +303,7 @@ export class WhiteboardView {
     const existing = new Map();
     for (const el of [...layer.children]) existing.set(el.dataset.id, el);
     const keep = new Set();
+    const tourFid = this.engine.ui.focusFrameId;
     for (const f of frames) {
       keep.add(f.id);
       let el = existing.get(f.id);
@@ -316,6 +353,7 @@ export class WhiteboardView {
       el.style.height = f.h + "px";
       el.dataset.color = f.color || "slate";
       el.dataset.locked = f.locked ? "true" : "false";
+      el.classList.toggle("tour-active", Boolean(tourFid && tourFid === f.id));
       el.querySelector(".frame-title").textContent = f.title;
       const lockBtn = el.querySelector(".frame-lock-btn");
       const lk = f.locked ? "lock" : "unlock";
@@ -335,12 +373,14 @@ export class WhiteboardView {
     const focusSet = this.engine.getFocusSet();
     const stageRect = this.els.stage.getBoundingClientRect();
     const vp = this.engine.getBoard().viewport || { x: 0, y: 0, scale: 1 };
+    const now = Date.now();
+    const isStudy = this.engine.ui.sceneMode === "study";
     const existing = new Map();
     for (const el of [...layer.children]) existing.set(el.dataset.id, el);
     const keep = new Set();
 
     for (const n of nodes) {
-      if (this.engine.ui.unreadOnly && n.mastery !== "red") continue;
+      if (this.engine.ui.unreadOnly && n.mastery !== "red" && !(n.srs && n.srs.hc)) continue;
       keep.add(n.id);
       let card = existing.get(n.id);
       if (!card) {
@@ -380,16 +420,25 @@ export class WhiteboardView {
         const mTxt = document.createElement("span");
         mTxt.className = "mastery-txt";
         mPill.append(mDot, mTxt);
+        const hcPill = document.createElement("span");
+        hcPill.className = "hc-pill hidden";
+        hcPill.textContent = "HC";
+        hcPill.title = "高自信錯題（最優先溫習）";
+        const srsPill = document.createElement("span");
+        srsPill.className = "srs-pill hidden";
         const pill = document.createElement("span");
         pill.className = "stack-pill";
-        foot.append(mPill, pill);
+        foot.append(mPill, hcPill, srsPill, pill);
         card.append(metaTop, ttl, prev, foot);
         layer.appendChild(card);
       }
 
+      const srs = sanitizeSrsState(n.srs);
+      const isHc = Boolean(srs && srs.hc);
       card.style.transform = "translate(" + n.x + "px," + n.y + "px)";
       card.dataset.mastery = n.mastery || "none";
       card.dataset.pinned = n.pinned ? "true" : "false";
+      card.dataset.hc = isHc ? "true" : "false";
       if (n.color) card.dataset.color = n.color; else card.removeAttribute("data-color");
       const cnt = (n.items || []).length;
       card.dataset.stack = cnt >= 2 ? "multi" : "single";
@@ -439,10 +488,23 @@ export class WhiteboardView {
       const metaTxt = n.mastery === "red" ? "未熟" : n.mastery === "yellow" ? "溫習中" : n.mastery === "green" ? "已熟" : "";
       const foot = card.querySelector(".node-foot");
       card.querySelector(".mastery-txt").textContent = metaTxt;
+      const hcPill = card.querySelector(".hc-pill");
+      if (hcPill) hcPill.classList.toggle("hidden", !isHc);
+      const srsPill = card.querySelector(".srs-pill");
+      let srsTxt = "";
+      if (isStudy && srs && srs.reps > 0) {
+        const isDue = srs.due <= now;
+        srsTxt = isDue ? "到期" : formatDueBrief(srs, now);
+        srsPill.classList.toggle("is-due", isDue);
+      }
+      if (srsPill) {
+        srsPill.textContent = srsTxt;
+        srsPill.classList.toggle("hidden", !srsTxt);
+      }
       const pill = card.querySelector(".stack-pill");
       pill.textContent = cnt >= 2 ? "×" + cnt : "";
       pill.classList.toggle("hidden", cnt < 2);
-      foot.classList.toggle("hidden", !metaTxt && cnt < 2);
+      foot.classList.toggle("hidden", !metaTxt && !isHc && !srsTxt && cnt < 2);
     }
 
     for (const [id, el] of existing.entries()) { if (!keep.has(id)) el.remove(); }
@@ -465,7 +527,7 @@ export class WhiteboardView {
       const a = b.nodes[e.from];
       const z = b.nodes[e.to];
       if (!a || !z) continue;
-      if (this.engine.ui.unreadOnly && (a.mastery !== "red" || z.mastery !== "red")) continue;
+      if (this.engine.ui.unreadOnly && ((a.mastery !== "red" && !(a.srs && a.srs.hc)) || (z.mastery !== "red" && !(z.srs && z.srs.hc)))) continue;
       keep.add(e.id);
       let g = existing.get(e.id);
       if (!g) {
@@ -483,7 +545,6 @@ export class WhiteboardView {
         hit.addEventListener("dblclick", (ev) => { ev.stopPropagation(); this.handlers.onEditEdge(e.id); });
         svg.appendChild(g);
       }
-
       let lg = existingLabels.get(e.id);
       if (!lg) {
         lg = document.createElementNS(SVG_NS, "g");
@@ -498,7 +559,6 @@ export class WhiteboardView {
         lg.addEventListener("click", (ev) => { ev.stopPropagation(); this.handlers.onEditEdge(e.id); });
         lblSvg.appendChild(lg);
       }
-
       const ep = sanitizeEdgeProps(e);
       const geo = computeEdgeGeometry(a, z, ep.style);
       const isFocusedEdge = Boolean(focusSet && focusSet.has(e.from) && focusSet.has(e.to));
@@ -507,28 +567,24 @@ export class WhiteboardView {
       lg.dataset.color = ep.color;
       lg.classList.toggle("dimmed", dimmed);
       lg.classList.toggle("is-focused", isFocusedEdge);
-
       g.querySelector(".edge-hit").setAttribute("d", geo.d);
       const lineEl = g.querySelector(".edge-line");
       lineEl.setAttribute("d", geo.d);
       lineEl.dataset.dash = ep.dash;
       lineEl.dataset.color = ep.color;
       lineEl.classList.toggle("dimmed", dimmed);
-
       const arrEnd = g.querySelector(".edge-arrow-end");
       const showEnd = ep.arrow === "end" || ep.arrow === "both";
       arrEnd.classList.toggle("hidden", !showEnd);
       arrEnd.classList.toggle("dimmed", dimmed);
       arrEnd.dataset.color = ep.color;
       if (showEnd) arrEnd.setAttribute("d", arrowPathD(geo.x2, geo.y2, geo.endAngle));
-
       const arrStart = g.querySelector(".edge-arrow-start");
       const showStart = ep.arrow === "both";
       arrStart.classList.toggle("hidden", !showStart);
       arrStart.classList.toggle("dimmed", dimmed);
       arrStart.dataset.color = ep.color;
       if (showStart) arrStart.setAttribute("d", arrowPathD(geo.x1, geo.y1, geo.startAngle));
-
       const hasLabel = Boolean(e.label && e.label.trim());
       const shownLabel = hasLabel ? e.label.trim() : "+";
       const w = hasLabel ? estimateEdgeLabelWidth(shownLabel) : 24;
@@ -560,7 +616,6 @@ export class WhiteboardView {
       txt.classList.toggle("is-empty", !item.hasLabel);
       txt.textContent = item.shownLabel;
     }
-
     for (const [id, el] of existing.entries()) { if (!keep.has(id)) el.remove(); }
     for (const [id, el] of existingLabels.entries()) { if (!keep.has(id)) el.remove(); }
   }
@@ -607,6 +662,403 @@ export class WhiteboardView {
     ctx.strokeStyle = isDark ? "#6be0b6" : "#1f594a";
     ctx.lineWidth = 2.4;
     ctx.strokeRect(vx, vy, vw, vh);
+  }
+
+  buildTtsBar(textGetter, opts = {}) {
+    const bar = document.createElement("div");
+    bar.className = "tts-bar";
+    const langSeg = document.createElement("div");
+    langSeg.className = "tts-lang-seg";
+    const langBtns = [];
+    const syncLangBtns = () => {
+      const cur = TTS_LANGS.includes(this.engine.ui.ttsLang) ? this.engine.ui.ttsLang : "zh-HK";
+      for (const b of langBtns) b.classList.toggle("active", b.dataset.lang === cur);
+    };
+    const playBtn = document.createElement("button");
+    playBtn.type = "button";
+    playBtn.className = "chip-btn";
+    setBtnContent(playBtn, "play", "朗讀");
+    const statusLine = document.createElement("div");
+    statusLine.className = "tts-status-line hidden";
+    let isLocalSpeaking = false;
+    const resetLocal = () => {
+      isLocalSpeaking = false;
+      playBtn.classList.remove("active");
+      setBtnContent(playBtn, "play", "朗讀");
+      statusLine.classList.add("hidden");
+      statusLine.textContent = "";
+    };
+    for (const lang of TTS_LANGS) {
+      const lb = document.createElement("button");
+      lb.type = "button";
+      lb.className = "tts-lang-btn";
+      lb.dataset.lang = lang;
+      lb.textContent = TTS_LABELS[lang] || lang;
+      lb.addEventListener("click", () => {
+        this.engine.ui.ttsLang = lang;
+        try { localStorage.setItem("notes_tts_lang", lang); } catch (_) {}
+        this.stopSpeech();
+        syncLangBtns();
+      });
+      langBtns.push(lb);
+      langSeg.appendChild(lb);
+    }
+    syncLangBtns();
+    const supported = this.speech.isSupported();
+    if (!supported) {
+      playBtn.disabled = true;
+      playBtn.title = "此瀏覽器唔支援朗讀";
+    }
+    playBtn.addEventListener("click", () => {
+      if (isLocalSpeaking) { this.stopSpeech(); return; }
+      this.stopSpeech();
+      const curLang = TTS_LANGS.includes(this.engine.ui.ttsLang) ? this.engine.ui.ttsLang : "zh-HK";
+      const maskCloze = typeof opts.maskCloze === "function" ? opts.maskCloze() : Boolean(opts.maskCloze);
+      const raw = String(textGetter() || "");
+      const chunks = splitSpeechSentences(raw, { lang: curLang, maskCloze });
+      if (!chunks.length) {
+        statusLine.textContent = "暫無可朗讀文字";
+        statusLine.classList.remove("hidden");
+        return;
+      }
+      this.activeTtsReset = resetLocal;
+      isLocalSpeaking = true;
+      playBtn.classList.add("active");
+      setBtnContent(playBtn, "stop", "停止");
+      statusLine.classList.remove("hidden");
+      this.speech.speak(raw, {
+        lang: curLang,
+        maskCloze,
+        onState: (st) => {
+          if (st.unsupported) {
+            resetLocal();
+            statusLine.textContent = "此瀏覽器唔支援語音朗讀";
+            statusLine.classList.remove("hidden");
+            return;
+          }
+          if (!st.speaking) {
+            if (this.activeTtsReset === resetLocal) this.activeTtsReset = null;
+            resetLocal();
+            return;
+          }
+          const line = chunks[st.index] || "";
+          statusLine.textContent = "[" + (st.index + 1) + "/" + st.total + "] " + line;
+        }
+      });
+    });
+    bar.append(langSeg, playBtn);
+    const wrap = document.createElement("div");
+    wrap.style.display = "flex";
+    wrap.style.flexDirection = "column";
+    wrap.style.gap = "6px";
+    wrap.append(bar, statusLine);
+    return wrap;
+  }
+
+  buildPhotoOccludeBlock(node, item, opts = {}) {
+    const box = document.createElement("div");
+    box.style.display = "flex";
+    box.style.flexDirection = "column";
+    box.style.gap = "7px";
+    const masks = Array.isArray(item.masks) ? item.masks : [];
+    const mState = this.getMaskState(item.id);
+    const studyMode = Boolean(opts.studyMode);
+    const maskEls = [];
+
+    const tb = document.createElement("div");
+    tb.className = "img-mask-toolbar";
+
+    const wrap = document.createElement("div");
+    wrap.className = "img-occlude-wrap";
+    const img = document.createElement("img");
+    img.alt = item.name || "手寫筆記相片";
+    wrap.appendChild(img);
+    this.resolveMediaUrl(item).then((u) => { if (u) img.src = u; });
+
+    const stepBtn = document.createElement("button");
+    stepBtn.type = "button";
+    stepBtn.className = "tour-btn";
+    const syncMaskUI = () => {
+      for (let i = 0; i < maskEls.length; i++) {
+        const entry = maskEls[i];
+        const rev = mState.revealed.has(entry.id);
+        const isTarget = mState.stepMode && !rev && i === mState.stepIdx;
+        entry.el.classList.toggle("revealed", rev);
+        entry.el.classList.toggle("active-target", isTarget);
+        const lbl = entry.el.querySelector(".mask-idx-lbl");
+        if (lbl) lbl.textContent = rev ? "" : String(i + 1);
+      }
+      stepBtn.textContent = mState.stepMode && mState.revealed.size < masks.length ? ("揭開 #" + (mState.stepIdx + 1)) : "逐格測";
+    };
+
+    if (masks.length > 0) {
+      const hideAllBtn = document.createElement("button");
+      hideAllBtn.type = "button";
+      hideAllBtn.className = "tour-btn";
+      hideAllBtn.textContent = "全遮";
+      hideAllBtn.addEventListener("click", () => {
+        mState.revealed.clear();
+        mState.stepIdx = 0;
+        mState.stepMode = false;
+        syncMaskUI();
+      });
+      stepBtn.addEventListener("click", () => {
+        if (!mState.stepMode || mState.revealed.size >= masks.length) {
+          mState.revealed.clear();
+          mState.stepIdx = 0;
+          mState.stepMode = true;
+          syncMaskUI();
+          return;
+        }
+        const cur = masks[mState.stepIdx];
+        if (cur) mState.revealed.add(cur.id);
+        let next = -1;
+        for (let i = 0; i < masks.length; i++) {
+          if (!mState.revealed.has(masks[i].id)) { next = i; break; }
+        }
+        if (next === -1) { mState.stepMode = false; mState.stepIdx = 0; }
+        else { mState.stepIdx = next; }
+        syncMaskUI();
+      });
+      const peekBtn = document.createElement("button");
+      peekBtn.type = "button";
+      peekBtn.className = "tour-btn";
+      peekBtn.title = "撳住暫時透視底部原圖";
+      peekBtn.appendChild(makeIcon("eye", 14));
+      const peekSp = document.createElement("span");
+      peekSp.textContent = " 提示眼";
+      peekBtn.appendChild(peekSp);
+      const endPeek = () => wrap.classList.remove("peek-active");
+      peekBtn.addEventListener("pointerdown", (ev) => {
+        ev.preventDefault();
+        wrap.classList.add("peek-active");
+        try { peekBtn.setPointerCapture(ev.pointerId); } catch (_) {}
+      });
+      peekBtn.addEventListener("pointerup", endPeek);
+      peekBtn.addEventListener("pointercancel", endPeek);
+      peekBtn.addEventListener("lostpointercapture", endPeek);
+      peekBtn.addEventListener("keydown", (ev) => {
+        if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); wrap.classList.toggle("peek-active"); }
+      });
+      const showAllBtn = document.createElement("button");
+      showAllBtn.type = "button";
+      showAllBtn.className = "tour-btn";
+      showAllBtn.textContent = "全開";
+      showAllBtn.addEventListener("click", () => {
+        for (const m of masks) mState.revealed.add(m.id);
+        mState.stepMode = false;
+        syncMaskUI();
+      });
+      tb.append(hideAllBtn, stepBtn, peekBtn, showAllBtn);
+    }
+
+    if (!studyMode) {
+      const drawBtn = document.createElement("button");
+      drawBtn.type = "button";
+      drawBtn.className = "chip-btn" + (this.drawMaskItemId === item.id ? " active" : "");
+      setBtnContent(drawBtn, "box", this.drawMaskItemId === item.id ? "拖拉畫框中" : "畫遮罩");
+      drawBtn.addEventListener("click", () => {
+        this.drawMaskItemId = this.drawMaskItemId === item.id ? null : item.id;
+        if (this.drawMaskItemId) this.expandedItemIds.add(item.id);
+        this.renderDrawer();
+      });
+      tb.appendChild(drawBtn);
+    }
+
+    for (let i = 0; i < masks.length; i++) {
+      const mk = masks[i];
+      const rectEl = document.createElement("div");
+      rectEl.className = "img-mask-rect";
+      rectEl.style.left = (mk.x * 100) + "%";
+      rectEl.style.top = (mk.y * 100) + "%";
+      rectEl.style.width = (mk.w * 100) + "%";
+      rectEl.style.height = (mk.h * 100) + "%";
+      const idxLbl = document.createElement("span");
+      idxLbl.className = "mask-idx-lbl";
+      rectEl.appendChild(idxLbl);
+      rectEl.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (mState.revealed.has(mk.id)) mState.revealed.delete(mk.id);
+        else mState.revealed.add(mk.id);
+        if (mState.stepMode && i === mState.stepIdx && mState.revealed.has(mk.id)) {
+          const next = masks.findIndex((m) => !mState.revealed.has(m.id));
+          if (next === -1) { mState.stepMode = false; mState.stepIdx = 0; }
+          else { mState.stepIdx = next; }
+        }
+        syncMaskUI();
+      });
+      if (!studyMode && !this.engine.ui.selfTestMask) {
+        const rx = document.createElement("button");
+        rx.type = "button";
+        rx.className = "img-mask-x";
+        rx.textContent = "x";
+        rx.addEventListener("click", (e) => {
+          e.stopPropagation();
+          mState.revealed.delete(mk.id);
+          this.engine.removeImageMask(node.id, item.id, mk.id);
+        });
+        rectEl.appendChild(rx);
+      }
+      maskEls.push({ id: mk.id, el: rectEl });
+      wrap.appendChild(rectEl);
+    }
+    syncMaskUI();
+
+    if (!studyMode && this.drawMaskItemId === item.id) {
+      let startPt = null;
+      let previewEl = null;
+      const clearPreview = () => {
+        if (previewEl) { previewEl.remove(); previewEl = null; }
+        startPt = null;
+      };
+      const toUnitRect = (pt, clientX, clientY) => {
+        const r = wrap.getBoundingClientRect();
+        const ex = Math.max(0, Math.min(1, (clientX - r.left) / Math.max(1, r.width)));
+        const ey = Math.max(0, Math.min(1, (clientY - r.top) / Math.max(1, r.height)));
+        return { x: Math.min(pt.x, ex), y: Math.min(pt.y, ey), w: Math.abs(ex - pt.x), h: Math.abs(ey - pt.y) };
+      };
+      wrap.addEventListener("pointerdown", (e) => {
+        if (e.target.closest(".img-mask-rect")) return;
+        e.preventDefault();
+        const r = wrap.getBoundingClientRect();
+        startPt = {
+          pid: e.pointerId,
+          x: Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width))),
+          y: Math.max(0, Math.min(1, (e.clientY - r.top) / Math.max(1, r.height)))
+        };
+        previewEl = document.createElement("div");
+        previewEl.className = "img-mask-preview";
+        wrap.appendChild(previewEl);
+        try { wrap.setPointerCapture(e.pointerId); } catch (_) {}
+      });
+      wrap.addEventListener("pointermove", (e) => {
+        if (!startPt || startPt.pid !== e.pointerId || !previewEl) return;
+        const rect = toUnitRect(startPt, e.clientX, e.clientY);
+        previewEl.style.left = (rect.x * 100) + "%";
+        previewEl.style.top = (rect.y * 100) + "%";
+        previewEl.style.width = (rect.w * 100) + "%";
+        previewEl.style.height = (rect.h * 100) + "%";
+      });
+      wrap.addEventListener("pointerup", (e) => {
+        if (!startPt || startPt.pid !== e.pointerId) return;
+        const rect = toUnitRect(startPt, e.clientX, e.clientY);
+        clearPreview();
+        if (rect.w >= 0.04 && rect.h >= 0.03) this.engine.addImageMask(node.id, item.id, rect);
+      });
+      wrap.addEventListener("pointercancel", (e) => {
+        if (!startPt || startPt.pid !== e.pointerId) return;
+        clearPreview();
+      });
+    }
+
+    if (tb.children.length > 0) box.appendChild(tb);
+    box.appendChild(wrap);
+    return box;
+  }
+
+  buildHqaSection(node, opts = {}) {
+    const studyMode = Boolean(opts.studyMode);
+    const hqas = sanitizeHqas(node.hqas);
+    if (studyMode && !hqas.length) return null;
+    const key = (studyMode ? "study:" : "edit:") + node.id;
+    const isOpen = studyMode ? Boolean(opts.defaultOpen || this.expandedHqaIds.has(key)) : this.expandedHqaIds.has(key);
+    const sec = document.createElement("section");
+    sec.className = "hqa-section" + (isOpen ? "" : " collapsed");
+    const head = document.createElement("div");
+    head.className = "hqa-head";
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "hqa-title-btn";
+    toggleBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    const chev = makeIcon(isOpen ? "chevronDown" : "chevronRight", 15);
+    const lbl = document.createElement("span");
+    lbl.textContent = "HQ&A 問答 (" + hqas.length + ")";
+    toggleBtn.append(chev, lbl);
+    toggleBtn.addEventListener("click", () => {
+      const openNow = sec.classList.contains("collapsed");
+      if (openNow) this.expandedHqaIds.add(key);
+      else this.expandedHqaIds.delete(key);
+      sec.classList.toggle("collapsed", !openNow);
+      toggleBtn.setAttribute("aria-expanded", openNow ? "true" : "false");
+      toggleBtn.replaceChildren(makeIcon(openNow ? "chevronDown" : "chevronRight", 15), lbl);
+    });
+    head.appendChild(toggleBtn);
+
+    if (!studyMode) {
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "tour-btn";
+      addBtn.textContent = "+ 問答";
+      addBtn.addEventListener("click", () => {
+        const entry = this.engine.addHqa(node.id, "", "");
+        if (entry) { this.expandedHqaIds.add(key); this.renderDrawer(); }
+      });
+      head.appendChild(addBtn);
+    }
+
+    const body = document.createElement("div");
+    body.className = "hqa-body";
+    for (const hq of hqas) {
+      const row = document.createElement("div");
+      row.className = "hqa-item";
+      if (studyMode) {
+        const qDiv = document.createElement("div");
+        qDiv.className = "hqa-q-txt";
+        qDiv.textContent = "Q: " + (hq.q || "(無問題文字)");
+        const aDiv = document.createElement("div");
+        aDiv.className = "hqa-a-txt" + (opts.revealAnswers ? "" : " hidden");
+        aDiv.textContent = String(hq.a || "").replace(/\{\{([^}]+)\}\}/g, "$1");
+        const aBtn = document.createElement("button");
+        aBtn.type = "button";
+        aBtn.className = "hqa-a-toggle";
+        aBtn.textContent = opts.revealAnswers ? "收起答案" : "睇答案";
+        aBtn.addEventListener("click", () => {
+          const show = aDiv.classList.contains("hidden");
+          aDiv.classList.toggle("hidden", !show);
+          aBtn.textContent = show ? "收起答案" : "睇答案";
+        });
+        row.append(qDiv, aBtn, aDiv);
+      } else {
+        const top = document.createElement("div");
+        top.className = "hqa-item-row";
+        const qInp = document.createElement("input");
+        qInp.className = "hqa-q-inp";
+        qInp.value = hq.q;
+        qInp.placeholder = "問題（例如：借代同借喻點分？）";
+        let qSnap = false;
+        qInp.addEventListener("focus", () => { qSnap = false; });
+        qInp.addEventListener("input", () => {
+          const rec = !qSnap;
+          qSnap = true;
+          this.engine.updateHqa(node.id, hq.id, { q: qInp.value }, rec);
+        });
+        qInp.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); qInp.blur(); }
+        });
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "frame-del-btn";
+        del.setAttribute("aria-label", "刪除問答");
+        del.appendChild(makeIcon("trash", 14));
+        del.addEventListener("click", () => this.engine.deleteHqa(node.id, hq.id));
+        top.append(qInp, del);
+        const aInp = document.createElement("textarea");
+        aInp.className = "hqa-a-inp";
+        aInp.value = hq.a;
+        aInp.placeholder = "精簡答案...";
+        let aSnap = false;
+        aInp.addEventListener("focus", () => { aSnap = false; });
+        aInp.addEventListener("input", () => {
+          const rec = !aSnap;
+          aSnap = true;
+          this.engine.updateHqa(node.id, hq.id, { a: aInp.value }, rec);
+        });
+        row.append(top, aInp);
+      }
+      body.appendChild(row);
+    }
+    sec.append(head, body);
+    return sec;
   }
 
   renderDrawer() {
@@ -660,7 +1112,7 @@ export class WhiteboardView {
     closeBtn.className = "icon-btn";
     closeBtn.setAttribute("aria-label", "關閉詳情");
     closeBtn.appendChild(makeIcon("close", 17));
-    closeBtn.addEventListener("click", () => { this.engine.ui.activeNodeId = null; this.renderAll(); });
+    closeBtn.addEventListener("click", () => { this.stopSpeech(); this.engine.ui.activeNodeId = null; this.renderAll(); });
     topRow.append(titleInp, closeBtn);
 
     const ctrlRow = document.createElement("div");
@@ -684,6 +1136,7 @@ export class WhiteboardView {
     focusBtn.className = "chip-btn" + (this.engine.ui.focusNodeId === node.id ? " active" : "");
     setBtnContent(focusBtn, "focus", "專注");
     focusBtn.addEventListener("click", () => {
+      this.engine.ui.focusFrameId = null;
       this.engine.ui.focusNodeId = this.engine.ui.focusNodeId === node.id ? null : node.id;
       this.renderAll();
     });
@@ -697,7 +1150,7 @@ export class WhiteboardView {
     delBtn.className = "icon-btn";
     delBtn.setAttribute("aria-label", "刪除節點");
     delBtn.appendChild(makeIcon("trash", 16));
-    delBtn.addEventListener("click", () => this.engine.deleteNodes([node.id]));
+    delBtn.addEventListener("click", () => { this.stopSpeech(); this.engine.deleteNodes([node.id]); });
     ctrlRow.append(pinBtn, focusBtn, addStackBtn, delBtn);
 
     const colorRow = document.createElement("div");
@@ -717,7 +1170,34 @@ export class WhiteboardView {
       sw.addEventListener("click", () => this.engine.updateNode(node.id, { color: c }));
       colorRow.appendChild(sw);
     }
-    head.append(topRow, ctrlRow, colorRow);
+
+    const srs = sanitizeSrsState(node.srs);
+    const isHc = Boolean(srs && srs.hc);
+    const srsStrip = document.createElement("div");
+    srsStrip.className = "drawer-srs-strip";
+    const srsMeta = document.createElement("span");
+    const now = Date.now();
+    if (srs && srs.reps > 0) {
+      srsMeta.textContent = "S " + srs.s.toFixed(1) + "d · D " + srs.d.toFixed(1) + " · 忘 " + srs.lapses + " · " + formatDueBrief(srs, now);
+    } else {
+      srsMeta.textContent = "FSRS-6：尚未溫習";
+    }
+    const hcBtn = document.createElement("button");
+    hcBtn.type = "button";
+    hcBtn.className = "hc-toggle-btn" + (isHc ? " active" : "");
+    hcBtn.title = "高自信答錯標記（排在溫習最前）";
+    hcBtn.textContent = isHc ? "已標 HC" : "標 HC 錯題";
+    hcBtn.addEventListener("click", () => this.engine.toggleNodeHc(node.id));
+    srsStrip.append(srsMeta, hcBtn);
+
+    const ttsBar = this.buildTtsBar(() => {
+      const board = this.engine.getBoard();
+      const cur = board && board.nodes[node.id];
+      if (!cur) return "";
+      return [cur.title, ...(cur.items || []).map((x) => x.text || "")].join("。");
+    }, { maskCloze: () => this.engine.ui.selfTestMask });
+
+    head.append(topRow, ctrlRow, colorRow, srsStrip, ttsBar);
 
     const body = document.createElement("div");
     body.className = "drawer-body";
@@ -777,69 +1257,8 @@ export class WhiteboardView {
 
       const accBody = document.createElement("div");
       accBody.className = "stack-acc-body";
-
       if (item.type === "photo") {
-        const drawRow = document.createElement("div");
-        drawRow.className = "drawer-row";
-        const drawBtn = document.createElement("button");
-        drawBtn.type = "button";
-        drawBtn.className = "chip-btn" + (this.drawMaskItemId === item.id ? " active" : "");
-        setBtnContent(drawBtn, "box", this.drawMaskItemId === item.id ? "拖拉畫遮罩中" : "畫圖片遮罩");
-        drawBtn.addEventListener("click", () => {
-          this.drawMaskItemId = this.drawMaskItemId === item.id ? null : item.id;
-          if (this.drawMaskItemId) this.expandedItemIds.add(item.id);
-          this.renderDrawer();
-        });
-        drawRow.appendChild(drawBtn);
-        accBody.appendChild(drawRow);
-
-        const wrap = document.createElement("div");
-        wrap.className = "img-occlude-wrap";
-        const img = document.createElement("img");
-        img.alt = item.name || "手寫筆記相片";
-        wrap.appendChild(img);
-        this.resolveMediaUrl(item).then((u) => { if (u) img.src = u; });
-
-        for (const mk of (item.masks || [])) {
-          const box = document.createElement("div");
-          box.className = "img-mask-rect";
-          box.style.left = (mk.x * 100) + "%";
-          box.style.top = (mk.y * 100) + "%";
-          box.style.width = (mk.w * 100) + "%";
-          box.style.height = (mk.h * 100) + "%";
-          box.addEventListener("click", (e) => { e.stopPropagation(); box.classList.toggle("revealed"); });
-          if (!this.engine.ui.selfTestMask) {
-            const rx = document.createElement("button");
-            rx.type = "button";
-            rx.className = "img-mask-x";
-            rx.textContent = "x";
-            rx.addEventListener("click", (e) => { e.stopPropagation(); this.engine.removeImageMask(node.id, item.id, mk.id); });
-            box.appendChild(rx);
-          }
-          wrap.appendChild(box);
-        }
-
-        if (this.drawMaskItemId === item.id) {
-          let startPt = null;
-          wrap.addEventListener("pointerdown", (e) => {
-            if (e.target.closest(".img-mask-rect")) return;
-            const r = wrap.getBoundingClientRect();
-            startPt = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
-          });
-          wrap.addEventListener("pointerup", (e) => {
-            if (!startPt) return;
-            const r = wrap.getBoundingClientRect();
-            const ex = (e.clientX - r.left) / r.width;
-            const ey = (e.clientY - r.top) / r.height;
-            const rect = {
-              x: Math.min(startPt.x, ex), y: Math.min(startPt.y, ey),
-              w: Math.abs(ex - startPt.x), h: Math.abs(ey - startPt.y)
-            };
-            startPt = null;
-            if (rect.w >= 0.04 && rect.h >= 0.03) this.engine.addImageMask(node.id, item.id, rect);
-          });
-        }
-        accBody.appendChild(wrap);
+        accBody.appendChild(this.buildPhotoOccludeBlock(node, item, { studyMode: false }));
       } else if (item.type === "pdf" || item.type === "word") {
         const openBtn = document.createElement("button");
         openBtn.type = "button";
@@ -880,6 +1299,9 @@ export class WhiteboardView {
       sc.appendChild(accBody);
       body.appendChild(sc);
     }
+
+    const hqaSec = this.buildHqaSection(node, { studyMode: false });
+    if (hqaSec) body.appendChild(hqaSec);
     drawer.append(head, body);
   }
 }

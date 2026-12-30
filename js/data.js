@@ -1,3 +1,5 @@
+import { mergeStudyLog, sanitizeHqas, sanitizeSrsState, sanitizeStudyLog } from './study.js?v=v8';
+
 export const SCHEMA_VER = 1;
 export const DEFAULT_SUBJECTS = ['CHIN', 'ENG', 'MATH'];
 export const SEMANTIC_COLORS = ['slate', 'blue', 'purple', 'rose', 'amber', 'sage'];
@@ -43,6 +45,7 @@ export function createEmptyBoard(id, name, now = Date.now()) {
     updatedAt: now,
     deletedAt: 0,
     viewport: { x: 80, y: 80, scale: 1 },
+    studyLog: { day: '', count: 0 },
     nodes: {},
     edges: {},
     frames: {}
@@ -143,6 +146,7 @@ export function mergeBoard(localB, remoteB) {
     updatedAt: Math.max(la, ra),
     deletedAt: Math.max(Number(localB.deletedAt) || 0, Number(remoteB.deletedAt) || 0),
     viewport: cloneData(localB.viewport || remoteB.viewport || { x: 80, y: 80, scale: 1 }),
+    studyLog: mergeStudyLog(localB.studyLog, remoteB.studyLog),
     nodes: mergeRecordMap(localB.nodes, remoteB.nodes),
     edges: mergeRecordMap(localB.edges, remoteB.edges),
     frames: mergeRecordMap(localB.frames, remoteB.frames)
@@ -184,11 +188,14 @@ export function validateBackupPayload(raw) {
       frames: b.frames && typeof b.frames === "object" ? cloneData(b.frames) : {}
     };
     const cb = stripBinaryForCloud(clean.boards[bid]);
+    cb.studyLog = sanitizeStudyLog(b.studyLog);
     for (const n of Object.values(cb.nodes)) {
       if (n && typeof n === 'object') {
         n.color = sanitizeColor(n.color, '');
         n.pinned = Boolean(n.pinned);
         n.w = NODE_LAYOUT_W;
+        if (n.srs) n.srs = sanitizeSrsState(n.srs);
+        if (Array.isArray(n.hqas)) n.hqas = sanitizeHqas(n.hqas);
       }
     }
     for (const e of Object.values(cb.edges)) {
@@ -294,6 +301,8 @@ export function parseImportPayload(rawInput) {
       mastery,
       color,
       pinned: Boolean(n.pinned),
+      hc: Boolean(n.hc),
+      hqas: sanitizeHqas(n.hqas),
       frameKey: frameKeys.has(fk) ? fk : null,
       x: Number.isFinite(Number(n.x)) ? Math.round(Number(n.x)) : (i % 3) * 400,
       y: Number.isFinite(Number(n.y)) ? Math.round(Number(n.y)) : Math.floor(i / 3) * 232,

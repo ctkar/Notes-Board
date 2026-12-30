@@ -6,9 +6,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="theme-color" content="#151a21">
-  <title>Notes 無限溫習白板 v7</title>
+  <title>Notes 無限溫習白板 v8</title>
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./css/app.css?v=v7">
+  <link rel="stylesheet" href="./css/app.css?v=v8">
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -16,7 +16,7 @@
       <div class="topbar-group">
         <button class="icon-btn" id="btnSidebarToggle" type="button" aria-label="開關科目欄" title="科目欄"></button>
         <span class="brand-title" id="activeBoardTitle">CHIN</span>
-        <span class="ver-badge" id="appVerBadge">v7</span>
+        <span class="ver-badge" id="appVerBadge">v8</span>
       </div>
       <div class="topbar-search">
         <div class="topbar-search-box">
@@ -83,6 +83,15 @@
           <button class="health-bar-btn" id="healthBarClose" type="button" aria-label="關閉提示">收起</button>
         </div>
 
+        <div class="tour-bar hidden" id="tourBar" role="region" aria-label="單框聚焦巡覽">
+          <button class="tour-btn" id="btnTourPrev" type="button" aria-label="上一分區"></button>
+          <span class="tour-title" id="tourTitle"></span>
+          <span class="tour-count" id="tourCount"></span>
+          <button class="tour-btn" id="btnTourNext" type="button" aria-label="下一分區"></button>
+          <button class="tour-btn" id="btnTourStudy" type="button" title="只測呢框內卡片">測呢框</button>
+          <button class="tour-btn" id="btnTourExit" type="button" aria-label="結束巡覽">結束</button>
+        </div>
+
         <div class="zoom-hud">
           <button class="hud-btn" id="btnZoomOut" type="button" aria-label="縮小"></button>
           <button class="hud-pct" id="zoomHud" type="button" title="重設視角">100%</button>
@@ -97,6 +106,22 @@
           <button class="dock-btn only-build" id="btnAutoLayout" type="button" title="只執座標與解線，唔改手動分類與圖釘卡"></button>
           <button class="dock-btn only-build" id="btnConnect" type="button" title="點擊兩個節點拉聯繫線"></button>
           <button class="dock-btn primary only-build" id="btnAddFile" type="button" title="新增文字、相片、PDF 或 Word"></button>
+          <button class="dock-btn primary only-study" id="btnStudyStart" type="button" title="開始今日 FSRS-6 溫習（每科封頂 15 題）"></button>
+          <button class="dock-btn only-study" id="btnTourToggle" type="button" title="逐個分區框聚焦巡覽"></button>
+          <div class="menu-anchor only-study">
+            <button class="dock-btn" id="btnTimerMenu" type="button" aria-haspopup="menu" aria-expanded="false" title="每分鐘靜態計時（零每秒跳動）"></button>
+            <div class="popover-menu up align-center hidden" id="timerPopover" role="menu">
+              <button class="popover-item" id="btnTimerOff" type="button" role="menuitem"></button>
+              <button class="popover-item" id="btnTimer15" type="button" role="menuitem"></button>
+              <button class="popover-item" id="btnTimer25" type="button" role="menuitem"></button>
+              <button class="popover-item" id="btnTimerFlow" type="button" role="menuitem"></button>
+              <div class="popover-sep"></div>
+              <div class="timer-ctrl-row">
+                <button class="timer-ctrl-btn" id="btnTimerPause" type="button">暫停</button>
+                <button class="timer-ctrl-btn" id="btnTimerReset" type="button">重設</button>
+              </div>
+            </div>
+          </div>
           <div class="menu-anchor">
             <button class="dock-btn accent" id="btnAIMenu" type="button" aria-haspopup="menu" aria-expanded="false" title="分區框、匯入 AI JSON 與匯出 Markdown"></button>
             <div class="popover-menu up hidden" id="aiPopover" role="menu">
@@ -104,12 +129,14 @@
               <div class="popover-sep"></div>
               <button class="popover-item" id="btnImportAI" type="button" role="menuitem"></button>
               <button class="popover-item" id="btnExportAI" type="button" role="menuitem"></button>
+              <button class="popover-item" id="btnExportWeakness" type="button" role="menuitem"></button>
             </div>
           </div>
         </div>
       </main>
 
       <aside class="detail-drawer hidden" id="detailDrawer" aria-label="筆記詳情與疊檔"></aside>
+      <div class="study-backdrop hidden" id="studyBackdrop" role="dialog" aria-modal="true" aria-label="溫習自測面板"></div>
     </div>
   </div>
 
@@ -117,6 +144,6 @@
   <div class="toast hidden" id="toastBox" role="status" aria-live="polite"></div>
   <input type="file" id="hiddenFileInput" class="hidden" multiple accept="image/*,.pdf,.doc,.docx,.txt,.md">
   <input type="file" id="hiddenJsonInput" class="hidden" accept=".json,application/json">
-  <script type="module" src="./js/app.js?v=v7"></script>
+  <script type="module" src="./js/app.js?v=v8"></script>
 </body>
 </html>

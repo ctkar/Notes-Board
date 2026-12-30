@@ -127,6 +127,36 @@ if (!appSrcChk.includes("searchAllBoards") || !appSrcChk.includes("applySceneMod
   errors.push("v7 guard failed: js/app.js missing all-board search or applySceneMode");
 }
 
+const studyPath = path.join(root, "js/study.js");
+if (!fs.existsSync(studyPath)) {
+  errors.push("v8 guard failed: js/study.js missing");
+} else {
+  const studySrcChk = read("js/study.js");
+  if (!studySrcChk.includes("FSRS6_W") || !studySrcChk.includes("DAILY_CAP_PER_BOARD") || !studySrcChk.includes("splitSpeechSentences") || !studySrcChk.includes("createStaticStudyTimer")) {
+    errors.push("v8 guard failed: js/study.js missing core exports");
+  }
+}
+const exportSrcChk = read("js/export.js");
+if (!exportSrcChk.includes("compileWeaknessMarkdown")) {
+  errors.push("v8 guard failed: js/export.js missing compileWeaknessMarkdown");
+}
+if (!html.includes('id="studyBackdrop"') || !html.includes('id="tourBar"') || !html.includes('id="btnTimerMenu"') || !html.includes('id="btnExportWeakness"')) {
+  errors.push("v8 guard failed: index.html missing studyBackdrop, tourBar, btnTimerMenu, or btnExportWeakness");
+}
+if (!viewSrc.includes("buildPhotoOccludeBlock") || !viewSrc.includes("buildHqaSection") || !viewSrc.includes("buildTtsBar") || !viewSrc.includes("pointercancel")) {
+  errors.push("v8 guard failed: js/view.js missing full-mask/HQ&A/TTS/pointercancel");
+}
+if (!appSrcChk.includes("startStudySession") || !appSrcChk.includes("createStaticStudyTimer") || !appSrcChk.includes("compileWeaknessMarkdown")) {
+  errors.push("v8 guard failed: js/app.js missing study session, timer, or weakness export wiring");
+}
+if (!read("css/app.css").includes("/* v8-study-loop-styles */") || !cssClean.includes(".study-backdrop")) {
+  errors.push("v8 guard failed: css/app.css missing v8 study loop styles");
+}
+const bannedRe = /SpeechRecognition|webkitSpeechRecognition|OpenDyslexic|elkjs|bionic/i;
+for (const rel of scanTargets) {
+  if (bannedRe.test(read(rel))) errors.push("Forbidden dependency/mode detected in " + rel);
+}
+
 if (errors.length) {
   console.error("VALIDATE FAILED (" + errors.length + "):");
   for (const err of errors) console.error("  [FAIL] " + err);

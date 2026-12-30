@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createInitialState, mergeAllBoards, sanitizeCloudUrl, stripBinaryForCloud, validateBackupPayload, NODE_LAYOUT_W, NODE_LAYOUT_H, estimateEdgeLabelWidth, splitTitleBadge, auditBoardClearance } from '../js/data.js';
 import { NotesEngine, MAX_HISTORY } from '../js/engine.js';
-import { compileBoardMarkdown } from '../js/export.js';
+import { compileBoardMarkdown, compileWeaknessMarkdown } from '../js/export.js';
+import { FSRS6_W, DAILY_CAP_PER_BOARD, DAY_MS, fsrsRetrievability, fsrsIntervalDays, reviewNodeFsrs, splitSpeechSentences, createStaticStudyTimer, getLocalDayKey } from '../js/study.js';
 
 let passed = 0;
 function test(name, fn) {
@@ -348,6 +349,127 @@ test('15. v7 AABB zero-overlap (horizontal+vertical+stack), pin preservation, ti
   assert.equal(hits.length, 1);
   assert.equal(hits[0].boardId, 'CHIN');
   assert.equal(eng.state.activeBoardId, 'MATH');
+});
+
+test('16. v8 FSRS-6 21-weight math, 90% retention, HC priority, 15/day cap & Undo', () => {
+  assert.equal(FSRS6_W.length, 21);
+  assert.ok(Math.abs(fsrsRetrievability(10, 10) - 0.9) < 0.0001);
+  assert.equal(fsrsIntervalDays(10, 0.9), 10);
+  const t0 = new Date(2026, 11, 31, 9, 0, 0).getTime();
+  const firstGood = reviewNodeFsrs(null, 3, { now: t0 });
+  assert.ok(Math.abs(firstGood.srs.s - 2.3065) < 0.001);
+  assert.equal(firstGood.intervalDays, 2);
+  assert.equal(firstGood.suggestedMastery, 'yellow');
+  const laterGood = reviewNodeFsrs(firstGood.srs, 3, { now: t0 + 3 * DAY_MS });
+  assert.ok(laterGood.srs.s > firstGood.srs.s);
+  const lapseHc = reviewNodeFsrs(laterGood.srs, 1, { now: t0 + 10 * DAY_MS, hc: true });
+  assert.ok(lapseHc.srs.s < laterGood.srs.s);
+  assert.equal(lapseHc.srs.hc, true);
+  assert.equal(lapseHc.suggestedMastery, 'red');
+  assert.equal(lapseHc.intervalDays, 0);
+  assert.equal(lapseHc.srs.due, t0 + 10 * DAY_MS + 600000);
+  const sameDayGood = reviewNodeFsrs(lapseHc.srs, 3, { now: t0 + 10 * DAY_MS + 900000 });
+  assert.ok(sameDayGood.srs.s >= lapseHc.srs.s);
+  assert.equal(sameDayGood.srs.hc, false);
+
+  const eng = new NotesEngine(createInitialState(t0));
+  eng.setActiveBoard('MATH');
+  const ids = [];
+  for (let i = 0; i < 18; i++) ids.push(eng.addNode({ title: "Card " + i, x: i * 10, y: 0 }).id);
+  eng.toggleNodeHc(ids[12], true);
+  const q0 = eng.getStudyQueue({ now: t0 });
+  assert.equal(q0.cap, DAILY_CAP_PER_BOARD);
+  assert.equal(q0.queue.length, 15);
+  assert.equal(q0.queue[0].id, ids[12]);
+  const rev = eng.recordStudyReview(ids[12], 3, { now: t0 });
+  assert.equal(rev.doneToday, 1);
+  assert.equal(eng.getBoard().nodes[ids[12]].srs.hc, false);
+  assert.equal(eng.undo(), true);
+  assert.equal(eng.getBoard().nodes[ids[12]].srs.hc, true);
+  assert.equal(eng.getBoard().studyLog.count, 0);
+});
+
+test('17. v8 HQ&A CRUD, studyLog merge, import sanitization & single-frame focus tour', () => {
+  const t0 = new Date(2026, 11, 31, 10, 0, 0).getTime();
+  const eng = new NotesEngine(createInitialState(t0));
+  eng.setActiveBoard('ENG');
+  const f1 = eng.addFrame({ title: "Unit A", x: 0, y: 0, w: 400, h: 300 });
+  const f2 = eng.addFrame({ title: "Unit B", x: 500, y: 0, w: 400, h: 300 });
+  const n1 = eng.addNode({ title: "Grammar 1", x: 40, y: 40 });
+  const n2 = eng.addNode({ title: "Grammar 2", x: 540, y: 40 });
+  const hq = eng.addHqa(n1.id, "Why past tense?", "Completed {{action}}.");
+  assert.equal(eng.getBoard().nodes[n1.id].hqas.length, 1);
+  eng.updateHqa(n1.id, hq.id, { a: "Finished {{event}}." }, false);
+  assert.ok(eng.getBoard().nodes[n1.id].hqas[0].a.includes("Finished"));
+  const local = eng.exportState();
+  local.boards.ENG.studyLog = { day: getLocalDayKey(t0), count: 6 };
+  const remote = eng.exportState();
+  remote.boards.ENG.studyLog = { day: getLocalDayKey(t0), count: 11 };
+  const merged = mergeAllBoards(local, remote.boards);
+  assert.equal(merged.boards.ENG.studyLog.count, 11);
+  const clean = validateBackupPayload(merged);
+  assert.equal(clean.boards.ENG.nodes[n1.id].hqas[0].a, "Finished {{event}}.");
+  eng.deleteHqa(n1.id, hq.id);
+  assert.equal(eng.getBoard().nodes[n1.id].hqas.length, 0);
+
+  const t1 = eng.stepFrameTour(1);
+  assert.equal(t1.id, f1.id);
+  const fs1 = eng.getFocusSet();
+  assert.equal(fs1.has(n1.id), true);
+  assert.equal(fs1.has(n2.id), false);
+  const t2 = eng.stepFrameTour(1);
+  assert.equal(t2.id, f2.id);
+  const imp = eng.importGeminiPayload(JSON.stringify({
+    format: 'notes-board-import/v1', mode: 'node',
+    nodes: [{ key: 'k1', title: 'HC Card', hc: true, hqas: [{ q: 'Q1', a: 'A1' }], items: [{ type: 'text', name: 'N', text: '{{ans}}' }] }]
+  }));
+  const impNode = eng.getBoard().nodes[imp.firstNodeId];
+  assert.equal(impNode.srs.hc, true);
+  assert.equal(impNode.hqas.length, 1);
+});
+
+test('18. v8 TTS sentence splitter, 60s static timer & weakness Gemini export', () => {
+  const zhChunks = splitSpeechSentences('第一句講{{核心概念}}。第二句好長好長，需要按標點分開，確保平板朗讀唔會截斷！', { lang: 'zh-HK', maskCloze: true, maxLen: 22 });
+  assert.ok(zhChunks.length >= 2);
+  assert.ok(zhChunks[0].includes('空格'));
+  assert.ok(!zhChunks[0].includes('核心概念'));
+  const enChunks = splitSpeechSentences('Memory uses {{stability}}. Review at ninety percent.', { lang: 'en-US', maskCloze: false });
+  assert.equal(enChunks.length, 2);
+  assert.ok(enChunks[0].includes('stability'));
+
+  let fakeNow = 1000000;
+  let activeTimers = 0;
+  const timer = createStaticStudyTimer({
+    nowFn: () => fakeNow,
+    setIntervalFn: (fn, ms) => { assert.equal(ms, 60000); activeTimers++; return activeTimers; },
+    clearIntervalFn: () => { activeTimers = Math.max(0, activeTimers - 1); }
+  });
+  timer.start('15m');
+  assert.equal(activeTimers, 1);
+  assert.equal(timer.snapshot().label, '15m');
+  fakeNow += 5 * 60000;
+  assert.equal(timer.tick().label, '10m');
+  fakeNow += 10 * 60000;
+  const fin = timer.tick();
+  assert.equal(fin.done, true);
+  assert.equal(fin.label, '夠鐘唞下');
+  assert.equal(activeTimers, 0);
+  timer.start('flow');
+  fakeNow += 4 * 60000;
+  assert.equal(timer.snapshot().label, '+4m');
+  timer.pause();
+  assert.equal(activeTimers, 0);
+
+  const st = createInitialState(fakeNow);
+  st.boards.CHIN.nodes.n_demo_1.mastery = "green";
+  st.boards.CHIN.nodes.n_demo_1.srs = { s: 40, d: 3, due: fakeNow + 40 * DAY_MS, last: fakeNow, reps: 5, lapses: 0, hc: false, lastGrade: 3, lastDay: getLocalDayKey(fakeNow) };
+  st.boards.CHIN.nodes.n_demo_2.srs = { s: 0.2, d: 8.5, due: fakeNow, last: fakeNow, reps: 2, lapses: 1, hc: true, lastGrade: 1, lastDay: getLocalDayKey(fakeNow) };
+  st.boards.CHIN.nodes.n_demo_2.hqas = [{ id: "h1", q: "分別係咩？", a: "借代靠{{相關}}，借喻靠{{相似}}" }];
+  const wmd = compileWeaknessMarkdown(st.boards.CHIN, { now: fakeNow });
+  assert.ok(wmd.includes("課堂重點疊檔"));
+  assert.ok(wmd.includes("[HQ&A]"));
+  assert.ok(!wmd.includes("{{"));
+  assert.ok(!wmd.includes("### 文言文核心實詞"));
 });
 
 console.log('ALL ' + passed + ' TESTS PASSED.');

@@ -1,20 +1,21 @@
-/* Notes-Board Service Worker | v7 */
-const APP_VER = 'v7';
+/* Notes-Board Service Worker | v8 */
+const APP_VER = 'v8';
 const CACHE = 'notes-' + APP_VER;
 const CORE = [
   './',
   './index.html',
   './manifest.json',
-  './css/app.css?v=v7',
-  './js/firebase-config.js?v=v7',
-  './js/data.js?v=v7',
-  './js/idb.js?v=v7',
-  './js/engine.js?v=v7',
-  './js/net.js?v=v7',
-  './js/export.js?v=v7',
-  './js/canvas.js?v=v7',
-  './js/view.js?v=v7',
-  './js/app.js?v=v7'
+  './css/app.css?v=v8',
+  './js/firebase-config.js?v=v8',
+  './js/data.js?v=v8',
+  './js/study.js?v=v8',
+  './js/idb.js?v=v8',
+  './js/engine.js?v=v8',
+  './js/net.js?v=v8',
+  './js/export.js?v=v8',
+  './js/canvas.js?v=v8',
+  './js/view.js?v=v8',
+  './js/app.js?v=v8'
 ];
 
 self.addEventListener('install', (e) => {

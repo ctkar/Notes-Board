@@ -1,4 +1,4 @@
-import { NODE_LAYOUT_W, NODE_LAYOUT_H } from './data.js?v=v7';
+import { NODE_LAYOUT_W, NODE_LAYOUT_H } from './data.js?v=v8';
 
 const DRAG_THRESHOLD = 5;
 const SNAP_THRESHOLD = 10;

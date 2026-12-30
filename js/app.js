@@ -1,10 +1,11 @@
-import { NODE_LAYOUT_W, NODE_LAYOUT_H, SEMANTIC_COLORS, createInitialState, sanitizeEdgeProps, uid } from './data.js?v=v7';
-import { putBlob, uploadToCloudinary } from './idb.js?v=v7';
-import { NotesEngine } from './engine.js?v=v7';
-import { getCurrentUser, loadLocalState, saveLocalState, signInGoogle, syncWithCloud } from './net.js?v=v7';
-import { compileBoardMarkdown } from './export.js?v=v7';
-import { CanvasController } from './canvas.js?v=v7';
-import { WhiteboardView, makeIcon, setBtnContent, setPopoverRow } from './view.js?v=v7';
+import { NODE_LAYOUT_W, NODE_LAYOUT_H, SEMANTIC_COLORS, createInitialState, sanitizeEdgeProps, uid } from './data.js?v=v8';
+import { putBlob, uploadToCloudinary } from './idb.js?v=v8';
+import { NotesEngine } from './engine.js?v=v8';
+import { getCurrentUser, loadLocalState, saveLocalState, signInGoogle, syncWithCloud } from './net.js?v=v8';
+import { compileBoardMarkdown, compileWeaknessMarkdown } from './export.js?v=v8';
+import { TTS_LANGS, createStaticStudyTimer, reviewNodeFsrs, sanitizeSrsState } from './study.js?v=v8';
+import { CanvasController } from './canvas.js?v=v8';
+import { WhiteboardView, makeIcon, setBtnContent, setPopoverRow } from './view.js?v=v8';
 
 const els = {
   sidebar: document.getElementById("sidebar"),
@@ -25,6 +26,23 @@ const els = {
   healthBarTxt: document.getElementById("healthBarTxt"),
   healthBarUndo: document.getElementById("healthBarUndo"),
   healthBarClose: document.getElementById("healthBarClose"),
+  tourBar: document.getElementById("tourBar"),
+  btnTourPrev: document.getElementById("btnTourPrev"),
+  tourTitle: document.getElementById("tourTitle"),
+  tourCount: document.getElementById("tourCount"),
+  btnTourNext: document.getElementById("btnTourNext"),
+  btnTourStudy: document.getElementById("btnTourStudy"),
+  btnTourExit: document.getElementById("btnTourExit"),
+  btnStudyStart: document.getElementById("btnStudyStart"),
+  btnTourToggle: document.getElementById("btnTourToggle"),
+  btnTimerMenu: document.getElementById("btnTimerMenu"),
+  timerPopover: document.getElementById("timerPopover"),
+  btnTimerOff: document.getElementById("btnTimerOff"),
+  btnTimer15: document.getElementById("btnTimer15"),
+  btnTimer25: document.getElementById("btnTimer25"),
+  btnTimerFlow: document.getElementById("btnTimerFlow"),
+  btnTimerPause: document.getElementById("btnTimerPause"),
+  btnTimerReset: document.getElementById("btnTimerReset"),
   morePopover: document.getElementById("morePopover"),
   aiPopover: document.getElementById("aiPopover"),
   btnMoreMenu: document.getElementById("btnMoreMenu"),
@@ -35,6 +53,7 @@ const els = {
   minimapBox: document.getElementById("minimapBox"),
   minimapCanvas: document.getElementById("minimapCanvas"),
   detailDrawer: document.getElementById("detailDrawer"),
+  studyBackdrop: document.getElementById("studyBackdrop"),
   modalBackdrop: document.getElementById("modalBackdrop"),
   toastBox: document.getElementById("toastBox"),
   searchInput: document.getElementById("searchInput"),
@@ -49,12 +68,23 @@ const engine = new NotesEngine(saved || createInitialState());
 let pendingStackNodeId = null;
 let toastTimer = 0;
 let healthTimer = 0;
+const studySession = {
+  active: false,
+  frameId: null,
+  queue: [],
+  index: 0,
+  reviewed: 0,
+  revealed: false,
+  confidence: "unsure",
+  capped: false,
+  includeAll: false
+};
 
 function toast(msg) {
   els.toastBox.textContent = String(msg).slice(0, 18);
   els.toastBox.classList.remove("hidden");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => els.toastBox.classList.add("hidden"), 2000);
+  toastTimer = setTimeout(() => els.toastBox.classList.add("hidden"), 2200);
 }
 
 function hideHealthBar() {
@@ -73,8 +103,10 @@ function showHealthBar(text, allowUndo = false) {
 function closeAllPopovers() {
   els.morePopover.classList.add("hidden");
   els.aiPopover.classList.add("hidden");
+  els.timerPopover.classList.add("hidden");
   els.btnMoreMenu.setAttribute("aria-expanded", "false");
   els.btnAIMenu.setAttribute("aria-expanded", "false");
+  els.btnTimerMenu.setAttribute("aria-expanded", "false");
 }
 
 function togglePopover(popEl, triggerBtn) {
@@ -105,11 +137,39 @@ function openModal(title, builder) {
   els.modalBackdrop.classList.remove("hidden");
 }
 
+function openMarkdownModal(title, md, filename) {
+  openModal(title, (card) => {
+    const ta = document.createElement("textarea");
+    ta.className = "export-pre";
+    ta.readOnly = true;
+    ta.value = md;
+    const acts = document.createElement("div");
+    acts.className = "modal-actions";
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button"; copyBtn.className = "dock-btn accent"; copyBtn.textContent = "複製貼去 Gemini";
+    copyBtn.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(md); toast("已複製 Markdown"); } catch (_) { ta.select(); }
+    });
+    const dlBtn = document.createElement("button");
+    dlBtn.type = "button"; dlBtn.className = "chip-btn"; dlBtn.textContent = "下載 .md";
+    dlBtn.addEventListener("click", () => {
+      const url = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    acts.append(dlBtn, copyBtn);
+    card.append(ta, acts);
+  });
+}
+
 els.modalBackdrop.addEventListener("click", (e) => {
   if (e.target === els.modalBackdrop) closeModal();
 });
 
-const COLOR_LABELS = { slate: '岩灰', blue: '靛藍', purple: '煙紫', rose: '莓紅', amber: '琥珀', sage: '苔綠' };
+const COLOR_LABELS = { slate: "岩灰", blue: "靛藍", purple: "煙紫", rose: "莓紅", amber: "琥珀", sage: "苔綠" };
 
 function buildSegGroup(labelText, options, initialVal, onPick) {
   const fg = document.createElement("div");
@@ -178,6 +238,8 @@ function updateBackupAgeNote() {
 
 const view = new WhiteboardView(engine, els, {
   onSelectBoard: (bid) => {
+    view.stopSpeech();
+    closeStudySession();
     engine.setActiveBoard(bid);
     closeSidebarOnTablet();
   },
@@ -298,6 +360,374 @@ const canvas = new CanvasController(engine, els, {
   }
 });
 
+function syncTimerUI(snap) {
+  const s = snap || studyTimer.snapshot();
+  engine.ui.timerMode = s.mode;
+  setBtnContent(els.btnTimerMenu, "clock", s.label);
+  els.btnTimerMenu.classList.toggle("timer-running", s.running);
+  els.btnTimerMenu.classList.toggle("timer-done", s.done);
+  setPopoverRow(els.btnTimerOff, "close", "關閉計時", "", s.mode === "off");
+  setPopoverRow(els.btnTimer15, "clock", "15 分鐘", s.mode === "15m" ? s.label : "", s.mode === "15m");
+  setPopoverRow(els.btnTimer25, "clock", "25 分鐘", s.mode === "25m" ? s.label : "", s.mode === "25m");
+  setPopoverRow(els.btnTimerFlow, "clock", "Flowtime 正計", s.mode === "flow" ? s.label : "", s.mode === "flow");
+  els.btnTimerPause.textContent = s.running ? "暫停" : "繼續";
+  els.btnTimerPause.disabled = s.mode === "off" || s.done;
+  if (s.done) toast("夠鐘唞下");
+}
+
+const studyTimer = createStaticStudyTimer({
+  onChange: (snap) => syncTimerUI(snap)
+});
+
+function focusCameraOnFrame(frame) {
+  if (!frame) return;
+  const rect = els.stage.getBoundingClientRect();
+  const padX = 48;
+  const padTop = 76;
+  const padBot = 86;
+  const scale = Math.max(0.35, Math.min(Math.min(canvas.getMaxScale(), 1.25), Math.min((rect.width - padX * 2) / Math.max(220, frame.w), (rect.height - padTop - padBot) / Math.max(140, frame.h))));
+  const tx = rect.width / 2 - (frame.x + frame.w / 2) * scale;
+  const ty = padTop + (rect.height - padTop - padBot) / 2 - (frame.y + frame.h / 2) * scale;
+  canvas.animateViewportTo(tx, ty, scale, 220);
+}
+
+function renderTourBar() {
+  const frames = engine.getTourFrames();
+  const fid = engine.ui.focusFrameId;
+  if (!fid || !frames.length) {
+    els.tourBar.classList.add("hidden");
+    if (fid) engine.ui.focusFrameId = null;
+    setBtnContent(els.btnTourToggle, "layers", "巡覽");
+    els.btnTourToggle.classList.remove("active");
+    return;
+  }
+  const idx = frames.findIndex((f) => f.id === fid);
+  if (idx === -1) {
+    engine.ui.focusFrameId = null;
+    els.tourBar.classList.add("hidden");
+    setBtnContent(els.btnTourToggle, "layers", "巡覽");
+    els.btnTourToggle.classList.remove("active");
+    return;
+  }
+  els.tourTitle.textContent = frames[idx].title;
+  els.tourCount.textContent = (idx + 1) + "/" + frames.length;
+  els.tourBar.classList.remove("hidden");
+  setBtnContent(els.btnTourToggle, "layers", "退巡覽");
+  els.btnTourToggle.classList.add("active");
+}
+
+function resetCurrentStudyMasks() {
+  const curId = studySession.queue[studySession.index];
+  const b = engine.getBoard();
+  const n = curId && b && b.nodes[curId];
+  if (!n || !Array.isArray(n.items)) return;
+  for (const it of n.items) {
+    if (it && it.type === "photo") {
+      const ms = view.getMaskState(it.id);
+      ms.revealed.clear();
+      ms.stepIdx = 0;
+      ms.stepMode = false;
+    }
+  }
+}
+
+function closeStudySession() {
+  view.stopSpeech();
+  studySession.active = false;
+  studySession.queue = [];
+  studySession.index = 0;
+  studySession.revealed = false;
+  studySession.confidence = "unsure";
+  engine.ui.studyActive = false;
+  engine.ui.studyNodeId = null;
+  engine.ui.studyFrameId = null;
+  els.studyBackdrop.classList.add("hidden");
+  els.studyBackdrop.replaceChildren();
+  syncToolbarState();
+}
+
+function startStudySession(frameId = null, ignoreCap = false, includeAll = false) {
+  closeAllPopovers();
+  view.stopSpeech();
+  const qRes = engine.getStudyQueue({ frameId: frameId || null, ignoreCap, includeAll });
+  studySession.active = true;
+  studySession.frameId = frameId || null;
+  studySession.queue = qRes.queue.map((n) => n.id);
+  studySession.index = 0;
+  studySession.reviewed = 0;
+  studySession.revealed = false;
+  studySession.confidence = "unsure";
+  studySession.includeAll = includeAll;
+  studySession.capped = !ignoreCap && qRes.remaining === 0 && qRes.totalEligible > 0;
+  engine.ui.studyActive = true;
+  engine.ui.studyFrameId = studySession.frameId;
+  resetCurrentStudyMasks();
+  renderStudyOverlay();
+}
+
+function submitStudyGrade(grade) {
+  const curId = studySession.queue[studySession.index];
+  if (!curId) return;
+  view.stopSpeech();
+  const hcArg = grade === 1 ? (studySession.confidence === "sure" ? true : undefined) : false;
+  const res = engine.recordStudyReview(curId, grade, { hc: hcArg });
+  if (res) {
+    studySession.reviewed++;
+    if (grade === 1) toast(res.srs.hc ? "已標 HC｜10m 重測" : "10m 後再重測");
+    else toast(res.intervalDays + "日後再見");
+  }
+  studySession.index++;
+  studySession.revealed = false;
+  studySession.confidence = "unsure";
+  resetCurrentStudyMasks();
+  renderStudyOverlay();
+}
+
+function renderStudyOverlay() {
+  if (!studySession.active) {
+    els.studyBackdrop.classList.add("hidden");
+    els.studyBackdrop.replaceChildren();
+    return;
+  }
+  const b = engine.getBoard();
+  while (studySession.index < studySession.queue.length) {
+    const cand = b && b.nodes[studySession.queue[studySession.index]];
+    if (cand && !cand.deletedAt) break;
+    studySession.index++;
+  }
+  const qMeta = engine.getStudyQueue({ frameId: studySession.frameId, includeAll: studySession.includeAll });
+  const total = studySession.queue.length;
+  const curId = studySession.queue[studySession.index];
+  const node = curId && b && b.nodes[curId];
+  const frameTitle = (studySession.frameId && b && b.frames[studySession.frameId]) ? b.frames[studySession.frameId].title : "";
+  const scopeText = frameTitle ? ("單框：" + frameTitle) : (b ? b.name : "溫習");
+
+  els.studyBackdrop.replaceChildren();
+  const card = document.createElement("div");
+  card.className = "study-card";
+
+  const head = document.createElement("div");
+  head.className = "study-head";
+  const hl = document.createElement("div");
+  hl.className = "study-head-l";
+  const scopeChip = document.createElement("span");
+  scopeChip.className = "ver-badge";
+  scopeChip.textContent = scopeText;
+  const capChip = document.createElement("span");
+  capChip.className = "srs-pill";
+  capChip.textContent = "今日 " + qMeta.doneToday + "/" + qMeta.cap;
+  hl.append(scopeChip, capChip);
+  if (node && total > 0) {
+    const progChip = document.createElement("span");
+    progChip.className = "tour-count";
+    progChip.textContent = (studySession.index + 1) + "/" + total;
+    hl.appendChild(progChip);
+  }
+  const srs = node ? sanitizeSrsState(node.srs) : null;
+  if (srs && srs.hc) {
+    const hcBadge = document.createElement("span");
+    hcBadge.className = "hc-pill";
+    hcBadge.textContent = "HC";
+    hl.appendChild(hcBadge);
+  }
+  const hr = document.createElement("div");
+  hr.className = "study-head-r";
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "icon-btn";
+  closeBtn.setAttribute("aria-label", "關閉溫習面板");
+  closeBtn.appendChild(makeIcon("close", 17));
+  closeBtn.addEventListener("click", closeStudySession);
+  hr.appendChild(closeBtn);
+  head.append(hl, hr);
+
+  const track = document.createElement("div");
+  track.className = "study-progress-track";
+  const fill = document.createElement("div");
+  fill.className = "study-progress-fill";
+  const pct = total > 0 ? Math.round((studySession.index / total) * 100) : 100;
+  fill.style.width = pct + "%";
+  track.appendChild(fill);
+
+  const body = document.createElement("div");
+  body.className = "study-body";
+
+  if (!node) {
+    const empty = document.createElement("div");
+    empty.className = "study-empty";
+    const msg = document.createElement("div");
+    const acts = document.createElement("div");
+    acts.className = "drawer-row";
+    if (studySession.capped) {
+      msg.textContent = "今日呢科已達上限（" + qMeta.doneToday + "/" + qMeta.cap + " 題），留返聽日記更穩！";
+      const extraBtn = document.createElement("button");
+      extraBtn.type = "button"; extraBtn.className = "chip-btn"; extraBtn.textContent = "加練到期卡";
+      extraBtn.addEventListener("click", () => startStudySession(studySession.frameId, true, false));
+      const doneBtn = document.createElement("button");
+      doneBtn.type = "button"; doneBtn.className = "dock-btn accent"; doneBtn.textContent = "今日收工";
+      doneBtn.addEventListener("click", closeStudySession);
+      acts.append(extraBtn, doneBtn);
+    } else if (total === 0) {
+      msg.textContent = "呢個範圍暫無到期或未熟卡片。";
+      const allBtn = document.createElement("button");
+      allBtn.type = "button"; allBtn.className = "chip-btn"; allBtn.textContent = "重溫全部卡片";
+      allBtn.addEventListener("click", () => startStudySession(studySession.frameId, true, true));
+      const backBtn = document.createElement("button");
+      backBtn.type = "button"; backBtn.className = "dock-btn accent"; backBtn.textContent = "返白板";
+      backBtn.addEventListener("click", closeStudySession);
+      acts.append(allBtn, backBtn);
+    } else {
+      msg.textContent = "呢輪完成 " + studySession.reviewed + " 題（今日累計 " + qMeta.doneToday + "/" + qMeta.cap + "）";
+      const weakBtn = document.createElement("button");
+      weakBtn.type = "button"; weakBtn.className = "chip-btn"; weakBtn.textContent = "匯出弱點畀 Gemini";
+      weakBtn.addEventListener("click", () => {
+        const md = compileWeaknessMarkdown(engine.getBoard());
+        openMarkdownModal("弱點診斷匯出 (Gemini Markdown)", md, (engine.getBoard().name || "notes") + "-weakness.md");
+      });
+      const backBtn = document.createElement("button");
+      backBtn.type = "button"; backBtn.className = "dock-btn accent"; backBtn.textContent = "返白板";
+      backBtn.addEventListener("click", closeStudySession);
+      acts.append(weakBtn, backBtn);
+    }
+    empty.append(msg, acts);
+    body.appendChild(empty);
+    card.append(head, track, body);
+    els.studyBackdrop.appendChild(card);
+    els.studyBackdrop.classList.remove("hidden");
+    return;
+  }
+
+  engine.ui.studyNodeId = node.id;
+  const titleRow = document.createElement("div");
+  titleRow.className = "study-title-row";
+  const h3 = document.createElement("h3");
+  h3.className = "study-node-title";
+  h3.textContent = node.title;
+  titleRow.appendChild(h3);
+  body.appendChild(titleRow);
+
+  const ttsBar = view.buildTtsBar(() => [node.title, ...(node.items || []).map((x) => x.text || "")].join("。"), { maskCloze: () => !studySession.revealed });
+  body.appendChild(ttsBar);
+
+  for (const item of (node.items || [])) {
+    const box = document.createElement("section");
+    box.className = "study-item-box";
+    const ih = document.createElement("div");
+    ih.className = "study-item-head";
+    ih.appendChild(makeIcon(item.type === "photo" ? "photo" : item.type === "pdf" ? "pdf" : "text", 14));
+    const nameSp = document.createElement("span");
+    nameSp.textContent = item.name || "筆記";
+    ih.appendChild(nameSp);
+    const ib = document.createElement("div");
+    ib.className = "study-item-body";
+    if (item.type === "photo") {
+      ib.appendChild(view.buildPhotoOccludeBlock(node, item, { studyMode: true }));
+    } else if (item.type === "pdf" || item.type === "word") {
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "chip-btn";
+      setBtnContent(openBtn, "pdf", "開啟原檔");
+      openBtn.addEventListener("click", async () => {
+        const u = await view.resolveMediaUrl(item);
+        if (u && (/^blob:/i.test(u) || /^https:\/\//i.test(u))) window.open(u, "_blank", "noopener,noreferrer");
+      });
+      ib.appendChild(openBtn);
+    }
+    const rawTxt = String(item.text || "").trim();
+    if (rawTxt) {
+      if (!studySession.revealed && /\{\{[^}]+\}\}/.test(rawTxt)) {
+        const cb = document.createElement("div");
+        cb.className = "cloze-box";
+        for (const p of rawTxt.split(/(\{\{[^}]+\}\})/g)) {
+          if (p.startsWith("{{") && p.endsWith("}}")) {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "cloze-chip";
+            chip.textContent = p.slice(2, -2);
+            chip.addEventListener("click", () => chip.classList.toggle("revealed"));
+            cb.appendChild(chip);
+          } else if (p) {
+            cb.appendChild(document.createTextNode(p));
+          }
+        }
+        ib.appendChild(cb);
+      } else {
+        const txtDiv = document.createElement("div");
+        txtDiv.className = "study-text";
+        txtDiv.textContent = rawTxt.replace(/\{\{([^}]+)\}\}/g, "$1");
+        ib.appendChild(txtDiv);
+      }
+    }
+    box.append(ih, ib);
+    body.appendChild(box);
+  }
+
+  const hqaSec = view.buildHqaSection(node, { studyMode: true, defaultOpen: true, revealAnswers: studySession.revealed });
+  if (hqaSec) body.appendChild(hqaSec);
+
+  const foot = document.createElement("div");
+  foot.className = "study-foot";
+  const confRow = document.createElement("div");
+  confRow.className = "conf-row";
+  const confLbl = document.createElement("span");
+  confLbl.className = "conf-label";
+  confLbl.textContent = "把握：";
+  const bUnsure = document.createElement("button");
+  bUnsure.type = "button";
+  bUnsure.className = "conf-btn" + (studySession.confidence === "unsure" ? " active" : "");
+  bUnsure.textContent = "唔肯定";
+  const bSure = document.createElement("button");
+  bSure.type = "button";
+  bSure.className = "conf-btn is-sure" + (studySession.confidence === "sure" ? " active" : "");
+  bSure.textContent = "好有信心";
+  const syncConfUI = () => {
+    bUnsure.classList.toggle("active", studySession.confidence === "unsure");
+    bSure.classList.toggle("active", studySession.confidence === "sure");
+    const subA = foot.querySelector(".again-sub");
+    if (subA) subA.textContent = studySession.confidence === "sure" ? "10m 重測 · 標 HC" : "10m 重測";
+  };
+  bUnsure.addEventListener("click", () => { studySession.confidence = "unsure"; syncConfUI(); });
+  bSure.addEventListener("click", () => { studySession.confidence = "sure"; syncConfUI(); });
+  confRow.append(confLbl, bUnsure, bSure);
+  foot.appendChild(confRow);
+
+  if (!studySession.revealed) {
+    const revBtn = document.createElement("button");
+    revBtn.type = "button";
+    revBtn.className = "study-reveal-btn";
+    revBtn.textContent = "顯示答案";
+    revBtn.addEventListener("click", () => { view.stopSpeech(); studySession.revealed = true; renderStudyOverlay(); });
+    foot.appendChild(revBtn);
+  } else {
+    const now = Date.now();
+    const goodPrev = reviewNodeFsrs(node.srs, 3, { now });
+    const gRow = document.createElement("div");
+    gRow.className = "grade-row";
+    const bAgain = document.createElement("button");
+    bAgain.type = "button";
+    bAgain.className = "grade-btn grade-again";
+    const aLbl = document.createElement("span"); aLbl.textContent = "唔記得";
+    const aSub = document.createElement("span"); aSub.className = "grade-sub again-sub";
+    aSub.textContent = studySession.confidence === "sure" ? "10m 重測 · 標 HC" : "10m 重測";
+    bAgain.append(aLbl, aSub);
+    bAgain.addEventListener("click", () => submitStudyGrade(1));
+    const bGood = document.createElement("button");
+    bGood.type = "button";
+    bGood.className = "grade-btn grade-good";
+    const gLbl = document.createElement("span"); gLbl.textContent = "記得";
+    const gSub = document.createElement("span"); gSub.className = "grade-sub";
+    gSub.textContent = goodPrev.intervalDays + "日後";
+    bGood.append(gLbl, gSub);
+    bGood.addEventListener("click", () => submitStudyGrade(3));
+    gRow.append(bAgain, bGood);
+    foot.appendChild(gRow);
+  }
+
+  card.append(head, track, body, foot);
+  els.studyBackdrop.appendChild(card);
+  els.studyBackdrop.classList.remove("hidden");
+}
+
 function closeSidebarOnTablet() {
   if (document.documentElement.dataset.uiMode === "tablet") {
     els.sidebar.classList.remove("open");
@@ -312,12 +742,17 @@ function applySceneMode(mode) {
     engine.ui.connectMode = false;
     engine.ui.connectFromId = null;
     canvas.boxSelectMode = false;
+    hideHealthBar();
   } else {
+    view.stopSpeech();
+    closeStudySession();
     engine.ui.unreadOnly = false;
+    engine.ui.focusFrameId = null;
   }
   document.documentElement.dataset.scene = m;
   try { localStorage.setItem("notes_scene_mode", m); } catch (_) {}
   syncToolbarState();
+  renderTourBar();
   view.renderAll();
 }
 
@@ -359,6 +794,11 @@ function syncToolbarState() {
   bStudy.setAttribute("aria-selected", scene === "study" ? "true" : "false");
   els.btnSearchScope.textContent = engine.ui.searchAllBoards ? "全科" : "本科";
   els.btnSearchScope.classList.toggle("active", engine.ui.searchAllBoards);
+  const qMeta = engine.getStudyQueue({ frameId: null });
+  let studyLbl = "溫習";
+  if (qMeta.remaining === 0 && qMeta.doneToday >= qMeta.cap) studyLbl = "溫習 (滿)";
+  else if (qMeta.totalEligible > 0) studyLbl = "溫習 " + Math.min(qMeta.totalEligible, qMeta.remaining);
+  setBtnContent(els.btnStudyStart, "book", studyLbl);
   if (els.syncDot) els.syncDot.classList.toggle("online", Boolean(getCurrentUser()));
   updateBackupAgeNote();
 }
@@ -468,7 +908,7 @@ function runSearchDropdown() {
       btn.append(nameSp, metaSp);
       btn.addEventListener("click", () => {
         els.searchResults.classList.add("hidden");
-        if (h.boardId !== engine.state.activeBoardId) engine.setActiveBoard(h.boardId);
+        if (h.boardId !== engine.state.activeBoardId) { view.stopSpeech(); closeStudySession(); engine.setActiveBoard(h.boardId); }
         const target = engine.getBoard().nodes[h.node.id];
         if (target) {
           canvas.panToWorld(target.x + NODE_LAYOUT_W / 2, target.y + NODE_LAYOUT_H / 2);
@@ -510,10 +950,14 @@ function initIconsAndBindings() {
   setBtnContent(document.getElementById("btnAutoLayout"), "layout", "整理");
   setBtnContent(document.getElementById("btnConnect"), "link", "連線");
   setBtnContent(document.getElementById("btnAddFile"), "plus", "新增");
+  setBtnContent(els.btnTourToggle, "layers", "巡覽");
+  setBtnContent(els.btnTourPrev, "chevronLeft", "");
+  setBtnContent(els.btnTourNext, "chevronRight", "");
   setBtnContent(els.btnAIMenu, "ai", "AI ↕");
   setPopoverRow(document.getElementById("btnAddFrame"), "frame", "新增分區框", "", false);
   setPopoverRow(document.getElementById("btnImportAI"), "import", "匯入 AI JSON", "", false);
   setPopoverRow(document.getElementById("btnExportAI"), "export", "匯出 Markdown", "", false);
+  setPopoverRow(document.getElementById("btnExportWeakness"), "alert", "匯出弱點畀 Gemini", "", false);
 
   document.getElementById("btnSidebarToggle").addEventListener("click", () => {
     if (document.documentElement.dataset.uiMode === "tablet") {
@@ -530,6 +974,36 @@ function initIconsAndBindings() {
 
   els.btnMoreMenu.addEventListener("click", (e) => { e.stopPropagation(); togglePopover(els.morePopover, els.btnMoreMenu); });
   els.btnAIMenu.addEventListener("click", (e) => { e.stopPropagation(); togglePopover(els.aiPopover, els.btnAIMenu); });
+  els.btnTimerMenu.addEventListener("click", (e) => { e.stopPropagation(); togglePopover(els.timerPopover, els.btnTimerMenu); });
+
+  els.btnStudyStart.addEventListener("click", () => startStudySession(engine.ui.focusFrameId || null, false, false));
+  els.btnTourToggle.addEventListener("click", () => {
+    if (engine.ui.focusFrameId) {
+      engine.ui.focusFrameId = null;
+      renderTourBar();
+      view.renderAll();
+      return;
+    }
+    const f = engine.stepFrameTour(1);
+    if (!f) { toast("呢科暫無分區框"); return; }
+    renderTourBar();
+    focusCameraOnFrame(f);
+  });
+  els.btnTourPrev.addEventListener("click", () => { const f = engine.stepFrameTour(-1); if (f) { renderTourBar(); focusCameraOnFrame(f); } });
+  els.btnTourNext.addEventListener("click", () => { const f = engine.stepFrameTour(1); if (f) { renderTourBar(); focusCameraOnFrame(f); } });
+  els.btnTourStudy.addEventListener("click", () => { if (engine.ui.focusFrameId) startStudySession(engine.ui.focusFrameId, false, false); });
+  els.btnTourExit.addEventListener("click", () => { engine.ui.focusFrameId = null; renderTourBar(); view.renderAll(); });
+
+  els.btnTimerOff.addEventListener("click", () => { studyTimer.start("off"); closeAllPopovers(); });
+  els.btnTimer15.addEventListener("click", () => { studyTimer.start("15m"); closeAllPopovers(); });
+  els.btnTimer25.addEventListener("click", () => { studyTimer.start("25m"); closeAllPopovers(); });
+  els.btnTimerFlow.addEventListener("click", () => { studyTimer.start("flow"); closeAllPopovers(); });
+  els.btnTimerPause.addEventListener("click", () => {
+    const s = studyTimer.snapshot();
+    if (s.running) studyTimer.pause();
+    else studyTimer.resume();
+  });
+  els.btnTimerReset.addEventListener("click", () => studyTimer.reset());
 
   document.getElementById("btnUndo").addEventListener("click", () => { if (engine.undo()) toast("已復原"); });
   document.getElementById("btnRedo").addEventListener("click", () => { if (engine.redo()) toast("已重做"); });
@@ -675,30 +1149,14 @@ function initIconsAndBindings() {
 
   document.getElementById("btnExportAI").addEventListener("click", () => {
     closeAllPopovers();
-    const md = compileBoardMarkdown(engine.getBoard());
-    openModal("匯出文檔 AI 分析 (Gemini Markdown)", (card) => {
-      const ta = document.createElement("textarea");
-      ta.className = "export-pre";
-      ta.readOnly = true;
-      ta.value = md;
-      const acts = document.createElement("div");
-      acts.className = "modal-actions";
-      const copyBtn = document.createElement("button");
-      copyBtn.type = "button"; copyBtn.className = "dock-btn accent"; copyBtn.textContent = "複製貼去 Gemini";
-      copyBtn.addEventListener("click", async () => {
-        try { await navigator.clipboard.writeText(md); toast("已複製 Markdown"); } catch (_) { ta.select(); }
-      });
-      const dlBtn = document.createElement("button");
-      dlBtn.type = "button"; dlBtn.className = "chip-btn"; dlBtn.textContent = "下載 .md";
-      dlBtn.addEventListener("click", () => {
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
-        a.download = (engine.getBoard().name || "notes") + "-gemini.md";
-        a.click();
-      });
-      acts.append(dlBtn, copyBtn);
-      card.append(ta, acts);
-    });
+    const b = engine.getBoard();
+    openMarkdownModal("匯出文檔 AI 分析 (Gemini Markdown)", compileBoardMarkdown(b), (b.name || "notes") + "-gemini.md");
+  });
+
+  document.getElementById("btnExportWeakness").addEventListener("click", () => {
+    closeAllPopovers();
+    const b = engine.getBoard();
+    openMarkdownModal("匯出弱點診斷 (Gemini Markdown)", compileWeaknessMarkdown(b), (b.name || "notes") + "-weakness.md");
   });
 
   document.getElementById("btnCloudModal").addEventListener("click", () => {
@@ -721,11 +1179,12 @@ function initIconsAndBindings() {
       const expBtn = document.createElement("button");
       expBtn.type = "button"; expBtn.className = "chip-btn"; expBtn.textContent = "匯出 JSON 備份";
       expBtn.addEventListener("click", () => {
-        const blob = new Blob([JSON.stringify(engine.exportState(), null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(new Blob([JSON.stringify(engine.exportState(), null, 2)], { type: "application/json" }));
         const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
+        a.href = url;
         a.download = "notes-board-backup.json";
         a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
         try { localStorage.setItem("notes_last_backup_at", String(Date.now())); } catch (_) {}
         updateBackupAgeNote();
         toast("已下載備份");
@@ -809,6 +1268,7 @@ function initIconsAndBindings() {
   });
 
   window.addEventListener("paste", (e) => {
+    if (studySession.active) return;
     if (document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
     const cd = e.clipboardData;
     if (!cd) return;
@@ -836,10 +1296,12 @@ function initIconsAndBindings() {
     if (e.key === "Escape") {
       closeAllPopovers();
       els.searchResults.classList.add("hidden");
-      if (!els.modalBackdrop.classList.contains("hidden")) closeModal();
+      if (!els.modalBackdrop.classList.contains("hidden")) { closeModal(); return; }
+      if (studySession.active) { closeStudySession(); return; }
       if (engine.ui.connectMode) { engine.ui.connectMode = false; engine.ui.connectFromId = null; syncToolbarState(); }
       return;
     }
+    if (studySession.active) return;
     if (document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); engine.undo(); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); engine.redo(); }
@@ -852,8 +1314,11 @@ function flushLocalSave() {
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = 0; }
   saveLocalState(engine.exportState());
 }
-window.addEventListener("pagehide", flushLocalSave);
-document.addEventListener("visibilitychange", () => { if (document.hidden) flushLocalSave(); });
+window.addEventListener("pagehide", () => { view.stopSpeech(); flushLocalSave(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) flushLocalSave();
+  else studyTimer.tick();
+});
 
 engine.subscribe((reason) => {
   if (reason === "item") {
@@ -866,20 +1331,29 @@ engine.subscribe((reason) => {
   }
   flushLocalSave();
   syncToolbarState();
-  if (reason === "board") canvas.applyViewport();
+  if (reason === "board") {
+    view.stopSpeech();
+    if (studySession.active) closeStudySession();
+    canvas.applyViewport();
+  }
   if (reason === "move") {
     view.renderLiveGeometry();
     return;
   }
+  renderTourBar();
   view.renderAll();
 });
 
 initIconsAndBindings();
+const savedTts = localStorage.getItem("notes_tts_lang") || "zh-HK";
+engine.ui.ttsLang = TTS_LANGS.includes(savedTts) ? savedTts : "zh-HK";
 applyUiMode(localStorage.getItem("notes_ui_mode") || "tablet");
 applyTheme(localStorage.getItem("notes_theme") || "dark");
 applySceneMode(localStorage.getItem("notes_scene_mode") || "build");
+syncTimerUI(studyTimer.snapshot());
 canvas.applyViewport(true);
 view.renderAll();
+renderTourBar();
 
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
