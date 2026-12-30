@@ -379,20 +379,26 @@ html[data-ui-mode="desktop"] .sidebar.collapsed { display: none; }
 }
 .group-frame[data-locked="true"] .frame-head { cursor: default; }
 .frame-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; padding-right: 4px; }
-.frame-actions { display: inline-flex; align-items: center; gap: 2px; }
+.frame-actions { display: inline-flex; align-items: center; gap: 4px; }
 .frame-ico-btn, .frame-del-btn {
+  position: relative;
   border: 0;
   background: transparent;
   color: var(--sc-ink);
-  opacity: 0.84;
+  opacity: 0.88;
   cursor: pointer;
-  width: 26px;
-  height: 26px;
+  width: 32px;
+  height: 32px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border-radius: 99px;
   padding: 0;
+}
+.frame-ico-btn::after, .frame-del-btn::after {
+  content: "";
+  position: absolute;
+  inset: -6px -2px;
 }
 .frame-ico-btn:hover, .frame-del-btn:hover { opacity: 1; background: oklch(1 0 0 / 0.18); }
 .frame-resize-handle {

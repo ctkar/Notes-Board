@@ -1,10 +1,10 @@
-import { SEMANTIC_COLORS, createInitialState, sanitizeEdgeProps, uid } from './data.js?v=v3';
-import { putBlob, uploadToCloudinary } from './idb.js?v=v3';
-import { NotesEngine } from './engine.js?v=v3';
-import { getCurrentUser, loadLocalState, saveLocalState, signInGoogle, syncWithCloud } from './net.js?v=v3';
-import { compileBoardMarkdown } from './export.js?v=v3';
-import { CanvasController } from './canvas.js?v=v3';
-import { WhiteboardView, makeIcon, setBtnContent } from './view.js?v=v3';
+import { SEMANTIC_COLORS, createInitialState, sanitizeEdgeProps, uid } from './data.js?v=v4';
+import { putBlob, uploadToCloudinary } from './idb.js?v=v4';
+import { NotesEngine } from './engine.js?v=v4';
+import { getCurrentUser, loadLocalState, saveLocalState, signInGoogle, syncWithCloud } from './net.js?v=v4';
+import { compileBoardMarkdown } from './export.js?v=v4';
+import { CanvasController } from './canvas.js?v=v4';
+import { WhiteboardView, makeIcon, setBtnContent } from './view.js?v=v4';
 
 const els = {
   sidebar: document.getElementById("sidebar"),
@@ -159,7 +159,7 @@ const view = new WhiteboardView(engine, els, {
       const ok = document.createElement("button");
       ok.type = "button"; ok.className = "dock-btn accent"; ok.textContent = "儲存";
       ok.addEventListener("click", save);
-      inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); save(); } });
+      inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); save(); } });
       acts.append(del, ok);
       card.append(lg, styleSeg, dashSeg, arrowSeg, colorSeg, acts);
       setTimeout(() => inp.focus(), 20);
@@ -204,7 +204,7 @@ const view = new WhiteboardView(engine, els, {
       const ok = document.createElement("button");
       ok.type = "button"; ok.className = "dock-btn accent"; ok.textContent = "儲存";
       ok.addEventListener("click", save);
-      inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); save(); } });
+      inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); save(); } });
       acts.append(del, ok);
       card.append(tg, colorSeg, lockRow, mvRow, acts);
       setTimeout(() => inp.focus(), 20);
@@ -260,6 +260,8 @@ function applyUiMode(mode) {
 function applyTheme(theme) {
   const t = theme === "dark" ? "dark" : "paper";
   document.documentElement.dataset.theme = t;
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute("content", t === "dark" ? "#151a21" : "#f6f5f0");
   try { localStorage.setItem("notes_theme", t); } catch (_) {}
   setBtnContent(document.getElementById("btnTheme"), t === "dark" ? "moon" : "sun", t === "dark" ? "深色" : "紙色");
 }

@@ -527,7 +527,37 @@ export class CanvasController {
     };
 
     st.addEventListener("pointerup", endPointer);
-    st.addEventListener("pointercancel", endPointer);
+    st.addEventListener("pointercancel", (e) => {
+      if (this.frameResize && this.frameResize.pointerId === e.pointerId) {
+        const fr = this.frameResize;
+        this.frameResize = null;
+        this.flushLiveMove();
+        if (fr.frEl) fr.frEl.classList.remove("resizing");
+        const b = this.engine.getBoard();
+        const f = b && b.frames[fr.frameId];
+        if (f && fr.moved) { f.x = fr.fx; f.y = fr.fy; f.w = fr.fw; f.h = fr.fh; }
+        if (fr.historyPushed && this.engine.undoStack && this.engine.undoStack.length) this.engine.undoStack.pop();
+        this.scheduleRender();
+        return;
+      }
+      if (this.frameDrag && this.frameDrag.pointerId === e.pointerId) {
+        const fd = this.frameDrag;
+        this.frameDrag = null;
+        this.flushLiveMove();
+        const b = this.engine.getBoard();
+        const f = b && b.frames[fd.frameId];
+        if (f && fd.moved) {
+          f.x = fd.fx; f.y = fd.fy;
+          for (const [nid, s] of Object.entries(fd.memberStarts)) {
+            if (b.nodes[nid]) { b.nodes[nid].x = s.x; b.nodes[nid].y = s.y; }
+          }
+        }
+        if (fd.historyPushed && this.engine.undoStack && this.engine.undoStack.length) this.engine.undoStack.pop();
+        this.scheduleRender();
+        return;
+      }
+      endPointer(e);
+    });
     window.addEventListener("blur", () => this.cleanDrag());
     document.addEventListener("visibilitychange", () => { if (document.hidden) this.cleanDrag(); });
   }

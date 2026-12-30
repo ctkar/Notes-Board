@@ -1,5 +1,5 @@
-import { getBlob } from './idb.js?v=v3';
-import { SEMANTIC_COLORS, sanitizeCloudUrl, sanitizeEdgeProps } from './data.js?v=v3';
+import { getBlob } from './idb.js?v=v4';
+import { SEMANTIC_COLORS, sanitizeCloudUrl, sanitizeEdgeProps } from './data.js?v=v4';
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -544,7 +544,25 @@ export class WhiteboardView {
     titleInp.className = "drawer-title-inp";
     titleInp.value = node.title;
     titleInp.setAttribute("aria-label", "節點標題");
-    titleInp.addEventListener("change", () => this.engine.updateNode(node.id, { title: titleInp.value }));
+    let titleSnap = false;
+    const commitTitle = () => {
+      const board = this.engine.getBoard();
+      const cur = board && board.nodes && board.nodes[node.id];
+      if (!cur || cur.deletedAt) return;
+      cur.title = String(titleInp.value || "").slice(0, 48);
+      cur.updatedAt = Date.now();
+      this.engine.touchBoard(board);
+      this.engine.emit("item");
+    };
+    titleInp.addEventListener("focus", () => { titleSnap = false; });
+    titleInp.addEventListener("input", () => {
+      if (!titleSnap) { this.engine.pushHistory(); titleSnap = true; }
+      commitTitle();
+    });
+    titleInp.addEventListener("change", commitTitle);
+    titleInp.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); titleInp.blur(); }
+    });
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "icon-btn";
@@ -614,7 +632,17 @@ export class WhiteboardView {
       const nameInp = document.createElement("input");
       nameInp.className = "stack-name-inp";
       nameInp.value = item.name;
-      nameInp.addEventListener("change", () => this.engine.updateItem(node.id, item.id, { name: nameInp.value }, true));
+      let nameSnap = false;
+      nameInp.addEventListener("focus", () => { nameSnap = false; });
+      nameInp.addEventListener("input", () => {
+        const rec = !nameSnap;
+        nameSnap = true;
+        this.engine.updateItem(node.id, item.id, { name: nameInp.value }, rec);
+      });
+      nameInp.addEventListener("change", () => this.engine.updateItem(node.id, item.id, { name: nameInp.value }, false));
+      nameInp.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); nameInp.blur(); }
+      });
       sh.appendChild(nameInp);
       if (node.items.length > 1) {
         const rm = document.createElement("button");

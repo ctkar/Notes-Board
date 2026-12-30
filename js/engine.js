@@ -1,4 +1,4 @@
-import { cloneData, createEmptyBoard, createInitialState, mergeAllBoards, sanitizeColor, sanitizeEdgeProps, uid, validateBackupPayload } from './data.js?v=v3';
+import { cloneData, createEmptyBoard, createInitialState, mergeAllBoards, sanitizeColor, sanitizeEdgeProps, uid, validateBackupPayload } from './data.js?v=v4';
 
 export const MAX_HISTORY = 20;
 

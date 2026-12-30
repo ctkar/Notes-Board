@@ -88,6 +88,11 @@ if (!dataSrcChk.includes("sanitizeEdgeProps") || !dataSrcChk.includes("sanitizeF
   errors.push("js/data.js missing sanitizeEdgeProps or sanitizeFrameProps");
 }
 
+const appSrcChk = read("js/app.js");
+if (!appSrcChk.includes("isComposing") || !appSrcChk.includes('meta[name="theme-color"]')) {
+  errors.push("js/app.js missing IME isComposing guard or theme-color sync");
+}
+
 if (errors.length) {
   console.error("VALIDATE FAILED (" + errors.length + "):");
   for (const err of errors) console.error("  [FAIL] " + err);
