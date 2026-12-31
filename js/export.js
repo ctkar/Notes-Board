@@ -1,4 +1,4 @@
-import { DAY_MS, fsrsRetrievability, getLocalDayKey, sanitizeHqas, sanitizeSrsState } from './study.js?v=v9';
+import { DAY_MS, fsrsRetrievability, getLocalDayKey, sanitizeHqas, sanitizeSrsState } from './study.js?v=v10';
 
 const MASTERY_LABEL = { red: '未熟(紅)', yellow: '溫習中(黃)', green: '已熟(綠)', none: '未標記' };
 

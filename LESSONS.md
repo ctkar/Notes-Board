@@ -56,3 +56,8 @@
 - **防範**：解析 `git status --porcelain` 嚴禁先 `.trim()`；僅標準化換行後逐行切片（或用正則剝除狀態欄）。
 - **v9 #11（分區框甩灰＋錯塞 AI 掣＋連線穿卡）**：`.group-frame` 與 `[data-color]` 同權重後蓋前洗走語義色 -> 永久規則：凡含 `[data-color]` 嘅元件只用 `:where(...)` 兜底，邊框用 `var(--sc-border)`；非 AI 建圖動作禁塞入 `aiPopover`；連線必做 AABB 避障外繞＋雙向分距＋虛線靜態淡化。
 - **v9 #12（Test 19 假全綠＋全檔 CSS 字串誤殺）**：`test()` 屬同步執行函式唔支援 `async`，致 `await import` 失敗遲發拋錯；全檔禁用 `dashed var(--border-strong)` 誤中其他非分區框元件 -> 永久規則：無頭測試必保持同步頂層 import，CSS 斷言必用區塊正則鎖定目標選擇器。
+
+## 13. Google 登入彈窗手勢遺失與靜默 async 失敗（v10）
+- **現象**：撳「Google 登入並合併同步」完全無反應，彈窗唔關亦無錯誤提示；「開啟原檔」無原檔時同樣靜默。
+- **根因**：首次點擊先順序 `await import()` 3 個 Firebase SDK 再呼 `signInWithPopup`（消耗瀏覽器手勢授權觸發 `auth/popup-blocked`）；`loginBtn` 與兩處 `openBtn` 缺 `try/catch`、全站零 `unhandledrejection`；舊稽核腳本用固定行數視窗掃 `try` 誤中鄰近按鈕。
+- **防範**：`js/net.js` 啟動／開彈窗即並行預載 SDK 令彈窗同步發出，並統一 `formatFirebaseError`；`tools/validate.mjs` 加入大括號作用域 `async` 掃描（忽略正則 `{}`），全倉禁任何未保護 `async` 事件監聽。

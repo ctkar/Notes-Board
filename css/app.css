@@ -1491,3 +1491,20 @@ html[data-scene="study"] .menu-anchor.only-build { display: none; }
   .popover-menu.up.align-center { left: auto; right: -4px; transform: none; }
 }
 
+
+/* v10-cloud-auth-status */
+.cloud-status {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.cloud-status.is-err {
+  border-color: var(--red);
+  color: var(--red);
+}

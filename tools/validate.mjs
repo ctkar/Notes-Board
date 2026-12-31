@@ -168,6 +168,81 @@ for (const rel of scanTargets) {
   if (bannedRe.test(read(rel))) errors.push("Forbidden dependency/mode detected in " + rel);
 }
 
+// v10 guard: brace-scoped async event handlers + cloud auth & openBtn checks
+function v10IsRegexStart(src, slashIdx) {
+  let j = slashIdx - 1;
+  while (j >= 0 && /\s/.test(src[j])) j--;
+  if (j < 0) return true;
+  if ("([{},;=!?&|+-*%^~:".includes(src[j])) return true;
+  const tail = src.slice(Math.max(0, j - 8), j + 1);
+  return /\b(?:return|throw|case|typeof|void|delete|in|of)$/.test(tail);
+}
+function v10FindBlockEnd(src, openIdx) {
+  if (src[openIdx] !== "{") return -1;
+  let depth = 0, i = openIdx;
+  const sq = String.fromCharCode(39), dq = String.fromCharCode(34), bt = String.fromCharCode(96);
+  while (i < src.length) {
+    const ch = src[i], nx = src[i + 1];
+    if (ch === "/" && nx === "/") { const nl = src.indexOf("\n", i + 2); i = nl < 0 ? src.length : nl + 1; continue; }
+    if (ch === "/" && nx === "*") { const cl = src.indexOf("*/", i + 2); i = cl < 0 ? src.length : cl + 2; continue; }
+    if (ch === sq || ch === dq || ch === bt) {
+      const q = ch; i++;
+      while (i < src.length) { if (src[i] === "\\") { i += 2; continue; } if (src[i] === q) { i++; break; } i++; }
+      continue;
+    }
+    if (ch === "/" && v10IsRegexStart(src, i)) {
+      i++; let inC = false;
+      while (i < src.length) {
+        if (src[i] === "\\") { i += 2; continue; }
+        if (src[i] === "[") inC = true;
+        else if (src[i] === "]") inC = false;
+        else if (src[i] === "/" && !inC) { i++; break; }
+        else if (src[i] === "\n") break;
+        i++;
+      }
+      continue;
+    }
+    if (ch === "{") depth++;
+    else if (ch === "}") { depth--; if (depth === 0) return i; }
+    i++;
+  }
+  return -1;
+}
+const v10AsyncRe = /(?:addEventListener\s*\([^,]+,\s*|onclick\s*=\s*)async\s*(?:function\s*(?:\w+\s*)?\([^)]*\)|(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>)\s*\{/g;
+for (const rel of jsFiles) {
+  const src = read(rel);
+  let am;
+  v10AsyncRe.lastIndex = 0;
+  while ((am = v10AsyncRe.exec(src)) !== null) {
+    const bi = am.index + am[0].length - 1;
+    const ei = v10FindBlockEnd(src, bi);
+    const body = ei > bi ? src.slice(bi, ei + 1) : "";
+    if (!/\btry\s*\{/.test(body) && !/\.catch\s*\(/.test(body)) {
+      const ln = src.slice(0, am.index).split("\n").length;
+      errors.push("v10 guard failed: unguarded async handler in " + rel + ":" + ln);
+    }
+  }
+}
+const v10Net = read("js/net.js");
+for (const fn of ["preloadFirebase", "initAuthState", "signInGoogleRedirect", "signOutGoogle", "formatFirebaseError", "isCloudConfigured"]) {
+  if (!v10Net.includes("export " + (fn.startsWith("sign") ? "async " : "") + "function " + fn)) {
+    errors.push("v10 guard failed: js/net.js missing " + fn);
+  }
+}
+const v10App = read("js/app.js");
+if (!v10App.includes("unhandledrejection") || !v10App.includes("preloadFirebase") || !v10App.includes("signInGoogleRedirect")) {
+  errors.push("v10 guard failed: js/app.js missing unhandledrejection, preloadFirebase, or redirect fallback");
+}
+if (v10App.includes("目前為本機離線模式（填入 firebase-config.js 即啟用雲端）")) {
+  errors.push("v10 guard failed: js/app.js still contains stale offline message");
+}
+if (!read("js/view.js").includes("此裝置無原檔")) {
+  errors.push("v10 guard failed: js/view.js openBtn missing local-file-missing feedback");
+}
+if (!read("css/app.css").includes("/* v10-cloud-auth-status */")) {
+  errors.push("v10 guard failed: css/app.css missing v10-cloud-auth-status");
+}
+
 if (errors.length) {
   console.error("VALIDATE FAILED (" + errors.length + "):");
   for (const err of errors) console.error("  [FAIL] " + err);

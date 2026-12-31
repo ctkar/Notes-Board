@@ -1,11 +1,11 @@
-import { NODE_LAYOUT_W, NODE_LAYOUT_H, SEMANTIC_COLORS, createInitialState, sanitizeEdgeProps, uid } from './data.js?v=v9';
-import { putBlob, uploadToCloudinary } from './idb.js?v=v9';
-import { NotesEngine } from './engine.js?v=v9';
-import { getCurrentUser, loadLocalState, saveLocalState, signInGoogle, syncWithCloud } from './net.js?v=v9';
-import { compileBoardMarkdown, compileWeaknessMarkdown } from './export.js?v=v9';
-import { TTS_LANGS, createStaticStudyTimer, reviewNodeFsrs, sanitizeSrsState } from './study.js?v=v9';
-import { CanvasController } from './canvas.js?v=v9';
-import { WhiteboardView, makeIcon, setBtnContent, setPopoverRow } from './view.js?v=v9';
+import { NODE_LAYOUT_W, NODE_LAYOUT_H, SEMANTIC_COLORS, createInitialState, sanitizeEdgeProps, uid } from './data.js?v=v10';
+import { putBlob, uploadToCloudinary } from './idb.js?v=v10';
+import { NotesEngine } from './engine.js?v=v10';
+import { getCloudProjectId, getCurrentUser, initAuthState, isCloudConfigured, loadLocalState, preloadFirebase, saveLocalState, signInGoogle, signInGoogleRedirect, signOutGoogle, syncWithCloud } from './net.js?v=v10';
+import { compileBoardMarkdown, compileWeaknessMarkdown } from './export.js?v=v10';
+import { TTS_LANGS, createStaticStudyTimer, reviewNodeFsrs, sanitizeSrsState } from './study.js?v=v10';
+import { CanvasController } from './canvas.js?v=v10';
+import { WhiteboardView, makeIcon, setBtnContent, setPopoverRow } from './view.js?v=v10';
 
 const els = {
   sidebar: document.getElementById("sidebar"),
@@ -81,11 +81,17 @@ const studySession = {
 };
 
 function toast(msg) {
-  els.toastBox.textContent = String(msg).slice(0, 18);
+  els.toastBox.textContent = String(msg).slice(0, 28);
   els.toastBox.classList.remove("hidden");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => els.toastBox.classList.add("hidden"), 2200);
+  toastTimer = setTimeout(() => els.toastBox.classList.add("hidden"), 2600);
 }
+
+window.addEventListener("unhandledrejection", (ev) => {
+  const msg = ev && ev.reason ? (ev.reason.code || ev.reason.message || String(ev.reason)) : "非同步錯誤";
+  try { console.error("[Notes-Board unhandledrejection]", ev.reason); } catch (_) {}
+  toast("錯誤：" + String(msg).slice(0, 22));
+});
 
 function hideHealthBar() {
   if (healthTimer) { clearTimeout(healthTimer); healthTimer = 0; }
@@ -628,8 +634,14 @@ function renderStudyOverlay() {
       openBtn.className = "chip-btn";
       setBtnContent(openBtn, "pdf", "開啟原檔");
       openBtn.addEventListener("click", async () => {
-        const u = await view.resolveMediaUrl(item);
-        if (u && (/^blob:/i.test(u) || /^https:\/\//i.test(u))) window.open(u, "_blank", "noopener,noreferrer");
+        try {
+          const u = await view.resolveMediaUrl(item);
+          if (!u) { toast("此裝置無原檔"); return; }
+          if (/^blob:/i.test(u) || /^https:\/\//i.test(u)) window.open(u, "_blank", "noopener,noreferrer");
+          else toast("檔案連結格式無效");
+        } catch (_) {
+          toast("開啟原檔失敗");
+        }
       });
       ib.appendChild(openBtn);
     }
@@ -1160,21 +1172,81 @@ function initIconsAndBindings() {
   });
 
   document.getElementById("btnCloudModal").addEventListener("click", () => {
+    preloadFirebase();
     openModal("雲端合併同步 & JSON 離線備份", (card) => {
+      const configured = isCloudConfigured();
       const user = getCurrentUser();
+      const proj = getCloudProjectId();
       const info = document.createElement("div");
-      info.textContent = user ? "已登入：" + (user.email || user.uid) : "目前為本機離線模式（填入 firebase-config.js 即啟用雲端）";
+      info.textContent = user
+        ? "已登入：" + (user.email || user.uid)
+        : (configured ? "雲端已設定（" + proj + "），尚未登入" : "目前為本機離線模式（未填 Firebase 設定）");
+      const statusEl = document.createElement("div");
+      statusEl.className = "cloud-status hidden";
+      const setStatus = (msg, isErr) => {
+        statusEl.textContent = String(msg || "");
+        statusEl.classList.toggle("hidden", !msg);
+        statusEl.classList.toggle("is-err", Boolean(isErr));
+      };
       const row = document.createElement("div");
       row.className = "drawer-row";
       const loginBtn = document.createElement("button");
-      loginBtn.type = "button"; loginBtn.className = "dock-btn accent"; loginBtn.textContent = "Google 登入並合併同步";
+      loginBtn.type = "button";
+      loginBtn.className = "dock-btn accent";
+      loginBtn.disabled = !configured;
+      loginBtn.textContent = !configured ? "離線模式（未設雲端）" : (user ? "立即雲端合併同步" : "Google 登入並合併同步");
+      const redirectBtn = document.createElement("button");
+      redirectBtn.type = "button";
+      redirectBtn.className = "chip-btn hidden";
+      redirectBtn.textContent = "改用跳轉登入";
+      redirectBtn.addEventListener("click", async () => {
+        try {
+          redirectBtn.disabled = true;
+          saveLocalState(engine.exportState());
+          setStatus("正在跳轉至 Google 登入...", false);
+          const rr = await signInGoogleRedirect();
+          if (rr && !rr.ok) { setStatus(rr.reason, true); toast(rr.reason); }
+        } catch (_) {
+          setStatus("跳轉登入失敗", true);
+          toast("跳轉登入失敗");
+        } finally {
+          redirectBtn.disabled = false;
+        }
+      });
       loginBtn.addEventListener("click", async () => {
-        const res = await signInGoogle();
-        if (!res.ok) { toast(res.reason); return; }
-        const sr = await syncWithCloud(engine);
-        syncToolbarState();
-        toast(sr.ok ? "雲端合併完成" : sr.reason);
-        closeModal();
+        if (loginBtn.disabled) return;
+        loginBtn.disabled = true;
+        loginBtn.textContent = "連接中...";
+        setStatus("正在連接 Google 並準備同步...", false);
+        try {
+          if (!getCurrentUser()) {
+            const res = await signInGoogle();
+            if (!res.ok) {
+              setStatus(res.reason, true);
+              toast(res.reason);
+              if (res.code === "auth/popup-blocked" || res.code === "auth/operation-not-supported-in-this-environment") {
+                redirectBtn.classList.remove("hidden");
+              }
+              return;
+            }
+          }
+          const sr = await syncWithCloud(engine);
+          if (!sr.ok) {
+            setStatus(sr.reason, true);
+            toast(sr.reason);
+            return;
+          }
+          syncToolbarState();
+          toast("雲端合併完成");
+          closeModal();
+        } catch (err) {
+          const em = (err && (err.code || err.message)) || "未知錯誤";
+          setStatus("同步失敗：" + em, true);
+          toast("同步失敗：" + em);
+        } finally {
+          loginBtn.disabled = !isCloudConfigured();
+          loginBtn.textContent = getCurrentUser() ? "立即雲端合併同步" : "Google 登入並合併同步";
+        }
       });
       const expBtn = document.createElement("button");
       expBtn.type = "button"; expBtn.className = "chip-btn"; expBtn.textContent = "匯出 JSON 備份";
@@ -1192,10 +1264,43 @@ function initIconsAndBindings() {
       const impBtn = document.createElement("button");
       impBtn.type = "button"; impBtn.className = "chip-btn"; impBtn.textContent = "匯入 JSON 合併";
       impBtn.addEventListener("click", () => { els.hiddenJsonInput.value = ""; els.hiddenJsonInput.click(); });
-      row.append(loginBtn, expBtn, impBtn);
-      card.append(info, row);
+      row.append(loginBtn, redirectBtn, expBtn, impBtn);
+      if (user) {
+        const logoutBtn = document.createElement("button");
+        logoutBtn.type = "button"; logoutBtn.className = "chip-btn"; logoutBtn.textContent = "登出";
+        logoutBtn.addEventListener("click", async () => {
+          try {
+            const lr = await signOutGoogle();
+            if (!lr.ok) { setStatus(lr.reason, true); toast(lr.reason); return; }
+            syncToolbarState();
+            toast("已登出雲端");
+            closeModal();
+          } catch (_) {
+            setStatus("登出失敗", true);
+            toast("登出失敗");
+          }
+        });
+        row.appendChild(logoutBtn);
+      }
+      card.append(info, statusEl, row);
     });
   });
+
+  initAuthState(
+    () => { if (typeof syncToolbarState === "function") syncToolbarState(); },
+    async (redirRes) => {
+      if (!redirRes) return;
+      if (!redirRes.ok) { toast(redirRes.reason); return; }
+      try {
+        const sr = await syncWithCloud(engine);
+        syncToolbarState();
+        toast(sr.ok ? "雲端合併完成" : sr.reason);
+      } catch (_) {
+        toast("雲端合併失敗");
+      }
+    }
+  );
+  preloadFirebase();
 
   els.hiddenFileInput.addEventListener("change", () => {
     if (els.hiddenFileInput.files && els.hiddenFileInput.files.length) {

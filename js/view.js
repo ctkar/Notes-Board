@@ -1,6 +1,6 @@
-import { getBlob } from './idb.js?v=v9';
-import { SEMANTIC_COLORS, NODE_LAYOUT_W, NODE_LAYOUT_H, sanitizeCloudUrl, sanitizeEdgeProps, estimateEdgeLabelWidth, splitTitleBadge } from './data.js?v=v9';
-import { DAY_MS, TTS_LANGS, createSpeechQueue, sanitizeHqas, sanitizeSrsState, splitSpeechSentences } from './study.js?v=v9';
+import { getBlob } from './idb.js?v=v10';
+import { SEMANTIC_COLORS, NODE_LAYOUT_W, NODE_LAYOUT_H, sanitizeCloudUrl, sanitizeEdgeProps, estimateEdgeLabelWidth, splitTitleBadge } from './data.js?v=v10';
+import { DAY_MS, TTS_LANGS, createSpeechQueue, sanitizeHqas, sanitizeSrsState, splitSpeechSentences } from './study.js?v=v10';
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -1401,8 +1401,19 @@ export class WhiteboardView {
         openBtn.className = "chip-btn";
         setBtnContent(openBtn, "pdf", "開啟原檔");
         openBtn.addEventListener("click", async () => {
-          const u = await this.resolveMediaUrl(item);
-          if (u && (/^blob:/i.test(u) || /^https:\/\//i.test(u))) window.open(u, "_blank", "noopener,noreferrer");
+          try {
+            const u = await this.resolveMediaUrl(item);
+            if (!u) {
+              setBtnContent(openBtn, "pdf", "此裝置無原檔");
+              openBtn.title = "原檔僅存於原上傳裝置";
+              setTimeout(() => setBtnContent(openBtn, "pdf", "開啟原檔"), 2400);
+              return;
+            }
+            if (/^blob:/i.test(u) || /^https:\/\//i.test(u)) window.open(u, "_blank", "noopener,noreferrer");
+          } catch (_) {
+            setBtnContent(openBtn, "pdf", "開啟失敗");
+            setTimeout(() => setBtnContent(openBtn, "pdf", "開啟原檔"), 2400);
+          }
         });
         accBody.appendChild(openBtn);
       }
