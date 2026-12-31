@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fsV9 from 'node:fs';
+import { computeEdgeGeometry } from '../js/view.js';
 import { createInitialState, mergeAllBoards, sanitizeCloudUrl, stripBinaryForCloud, validateBackupPayload, NODE_LAYOUT_W, NODE_LAYOUT_H, estimateEdgeLabelWidth, splitTitleBadge, auditBoardClearance } from '../js/data.js';
 import { NotesEngine, MAX_HISTORY } from '../js/engine.js';
 import { compileBoardMarkdown, compileWeaknessMarkdown } from '../js/export.js';
@@ -470,6 +472,32 @@ test('18. v8 TTS sentence splitter, 60s static timer & weakness Gemini export', 
   assert.ok(wmd.includes("[HQ&A]"));
   assert.ok(!wmd.includes("{{"));
   assert.ok(!wmd.includes("### 文言文核心實詞"));
+});
+
+test('19. v9 obstacle-avoiding edges, parallel split, frame CSS color & dock button', () => {
+  const n1 = { id: 'n1', x: 100, y: 60, w: 224, h: 150 };
+  const n2 = { id: 'n2', x: 100, y: 320, w: 224, h: 150 };
+  const n3 = { id: 'n3', x: 100, y: 580, w: 224, h: 150 };
+  const direct = computeEdgeGeometry(n1, n2, 'elbow', { obstacles: [n1, n2, n3] });
+  assert.equal(direct.detoured, false);
+  const jump = computeEdgeGeometry(n1, n3, 'elbow', { obstacles: [n1, n2, n3] });
+  assert.equal(jump.detoured, true);
+  assert.equal(jump.hitCount, 0);
+  assert.ok(jump.mx > n2.x + n2.w || jump.mx < n2.x);
+  const pA = computeEdgeGeometry(n1, n2, 'elbow', { obstacles: [n1, n2], pairOffset: -18 });
+  const pB = computeEdgeGeometry(n2, n1, 'elbow', { obstacles: [n1, n2], pairOffset: 18 });
+  assert.ok(Math.abs(pA.x1 - pB.x2) >= 20);
+  const cssTxt = fsV9.readFileSync(new URL('../css/app.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(cssTxt.includes(':where(.group-frame)'));
+  const frameRule = cssTxt.match(/(?:^|\n)\.group-frame\s*\{([^}]*)\}/);
+  assert.ok(frameRule, 'Missing .group-frame rule in css/app.css');
+  assert.ok(frameRule[1].includes('var(--sc-border)'), '.group-frame border must use var(--sc-border)');
+  assert.ok(!frameRule[1].includes('var(--border-strong)'), '.group-frame must not hardcode var(--border-strong)');
+  assert.ok(!frameRule[1].includes('--sc-line:'), '.group-frame must not reset --sc-line at class specificity');
+  const lockedRule = cssTxt.match(/\.group-frame\[data-locked="true"\]\s*\{([^}]*)\}/);
+  assert.ok(lockedRule && lockedRule[1].includes('var(--sc-border)'), 'Locked .group-frame must use var(--sc-border)');
+  const htmlTxt = fsV9.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.ok(htmlTxt.indexOf('id="btnAddFrame"') > 0 && htmlTxt.indexOf('id="btnAddFrame"') < htmlTxt.indexOf('id="aiPopover"'));
 });
 
 console.log('ALL ' + passed + ' TESTS PASSED.');

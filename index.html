@@ -6,9 +6,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="theme-color" content="#151a21">
-  <title>Notes 無限溫習白板 v8</title>
+  <title>Notes 無限溫習白板 v9</title>
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./css/app.css?v=v8">
+  <link rel="stylesheet" href="./css/app.css?v=v9">
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -16,7 +16,7 @@
       <div class="topbar-group">
         <button class="icon-btn" id="btnSidebarToggle" type="button" aria-label="開關科目欄" title="科目欄"></button>
         <span class="brand-title" id="activeBoardTitle">CHIN</span>
-        <span class="ver-badge" id="appVerBadge">v8</span>
+        <span class="ver-badge" id="appVerBadge">v9</span>
       </div>
       <div class="topbar-search">
         <div class="topbar-search-box">
@@ -106,6 +106,7 @@
           <button class="dock-btn only-build" id="btnAutoLayout" type="button" title="只執座標與解線，唔改手動分類與圖釘卡"></button>
           <button class="dock-btn only-build" id="btnConnect" type="button" title="點擊兩個節點拉聯繫線"></button>
           <button class="dock-btn primary only-build" id="btnAddFile" type="button" title="新增文字、相片、PDF 或 Word"></button>
+          <button class="dock-btn only-build" id="btnAddFrame" type="button" title="新增單元分區框"></button>
           <button class="dock-btn primary only-study" id="btnStudyStart" type="button" title="開始今日 FSRS-6 溫習（每科封頂 15 題）"></button>
           <button class="dock-btn only-study" id="btnTourToggle" type="button" title="逐個分區框聚焦巡覽"></button>
           <div class="menu-anchor only-study">
@@ -123,10 +124,8 @@
             </div>
           </div>
           <div class="menu-anchor">
-            <button class="dock-btn accent" id="btnAIMenu" type="button" aria-haspopup="menu" aria-expanded="false" title="分區框、匯入 AI JSON 與匯出 Markdown"></button>
+            <button class="dock-btn accent" id="btnAIMenu" type="button" aria-haspopup="menu" aria-expanded="false" title="匯入 AI JSON、匯出 Markdown 與弱點分析"></button>
             <div class="popover-menu up hidden" id="aiPopover" role="menu">
-              <button class="popover-item" id="btnAddFrame" type="button" role="menuitem"></button>
-              <div class="popover-sep"></div>
               <button class="popover-item" id="btnImportAI" type="button" role="menuitem"></button>
               <button class="popover-item" id="btnExportAI" type="button" role="menuitem"></button>
               <button class="popover-item" id="btnExportWeakness" type="button" role="menuitem"></button>
@@ -144,6 +143,6 @@
   <div class="toast hidden" id="toastBox" role="status" aria-live="polite"></div>
   <input type="file" id="hiddenFileInput" class="hidden" multiple accept="image/*,.pdf,.doc,.docx,.txt,.md">
   <input type="file" id="hiddenJsonInput" class="hidden" accept=".json,application/json">
-  <script type="module" src="./js/app.js?v=v8"></script>
+  <script type="module" src="./js/app.js?v=v9"></script>
 </body>
 </html>

@@ -1,11 +1,11 @@
-import { NODE_LAYOUT_W, NODE_LAYOUT_H, SEMANTIC_COLORS, createInitialState, sanitizeEdgeProps, uid } from './data.js?v=v8';
-import { putBlob, uploadToCloudinary } from './idb.js?v=v8';
-import { NotesEngine } from './engine.js?v=v8';
-import { getCurrentUser, loadLocalState, saveLocalState, signInGoogle, syncWithCloud } from './net.js?v=v8';
-import { compileBoardMarkdown, compileWeaknessMarkdown } from './export.js?v=v8';
-import { TTS_LANGS, createStaticStudyTimer, reviewNodeFsrs, sanitizeSrsState } from './study.js?v=v8';
-import { CanvasController } from './canvas.js?v=v8';
-import { WhiteboardView, makeIcon, setBtnContent, setPopoverRow } from './view.js?v=v8';
+import { NODE_LAYOUT_W, NODE_LAYOUT_H, SEMANTIC_COLORS, createInitialState, sanitizeEdgeProps, uid } from './data.js?v=v9';
+import { putBlob, uploadToCloudinary } from './idb.js?v=v9';
+import { NotesEngine } from './engine.js?v=v9';
+import { getCurrentUser, loadLocalState, saveLocalState, signInGoogle, syncWithCloud } from './net.js?v=v9';
+import { compileBoardMarkdown, compileWeaknessMarkdown } from './export.js?v=v9';
+import { TTS_LANGS, createStaticStudyTimer, reviewNodeFsrs, sanitizeSrsState } from './study.js?v=v9';
+import { CanvasController } from './canvas.js?v=v9';
+import { WhiteboardView, makeIcon, setBtnContent, setPopoverRow } from './view.js?v=v9';
 
 const els = {
   sidebar: document.getElementById("sidebar"),
@@ -953,8 +953,8 @@ function initIconsAndBindings() {
   setBtnContent(els.btnTourToggle, "layers", "巡覽");
   setBtnContent(els.btnTourPrev, "chevronLeft", "");
   setBtnContent(els.btnTourNext, "chevronRight", "");
+  setBtnContent(document.getElementById("btnAddFrame"), "frame", "分區框");
   setBtnContent(els.btnAIMenu, "ai", "AI ↕");
-  setPopoverRow(document.getElementById("btnAddFrame"), "frame", "新增分區框", "", false);
   setPopoverRow(document.getElementById("btnImportAI"), "import", "匯入 AI JSON", "", false);
   setPopoverRow(document.getElementById("btnExportAI"), "export", "匯出 Markdown", "", false);
   setPopoverRow(document.getElementById("btnExportWeakness"), "alert", "匯出弱點畀 Gemini", "", false);

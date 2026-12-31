@@ -1,6 +1,6 @@
-import { getBlob } from './idb.js?v=v8';
-import { SEMANTIC_COLORS, NODE_LAYOUT_W, NODE_LAYOUT_H, sanitizeCloudUrl, sanitizeEdgeProps, estimateEdgeLabelWidth, splitTitleBadge } from './data.js?v=v8';
-import { DAY_MS, TTS_LANGS, createSpeechQueue, sanitizeHqas, sanitizeSrsState, splitSpeechSentences } from './study.js?v=v8';
+import { getBlob } from './idb.js?v=v9';
+import { SEMANTIC_COLORS, NODE_LAYOUT_W, NODE_LAYOUT_H, sanitizeCloudUrl, sanitizeEdgeProps, estimateEdgeLabelWidth, splitTitleBadge } from './data.js?v=v9';
+import { DAY_MS, TTS_LANGS, createSpeechQueue, sanitizeHqas, sanitizeSrsState, splitSpeechSentences } from './study.js?v=v9';
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -99,66 +99,173 @@ export function setPopoverRow(btn, iconName, label, valText, isActive = false) {
   btn.classList.toggle("active", Boolean(isActive));
 }
 
-function computeEdgeGeometry(a, z, style) {
-  const aw = NODE_LAYOUT_W, ah = Math.max(NODE_LAYOUT_H, Number(a.h) || NODE_LAYOUT_H);
-  const zw = NODE_LAYOUT_W, zh = Math.max(NODE_LAYOUT_H, Number(z.h) || NODE_LAYOUT_H);
+function segHitsBox(x1, y1, x2, y2, b) {
+  let t0 = 0, t1 = 1;
+  const dx = x2 - x1, dy = y2 - y1;
+  const checks = [[-dx, x1 - b.x1], [dx, b.x2 - x1], [-dy, y1 - b.y1], [dy, b.y2 - y1]];
+  for (const [p, q] of checks) {
+    if (Math.abs(p) < 1e-6) { if (q < 0) return false; }
+    else {
+      const r = q / p;
+      if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+      else { if (r < t0) return false; if (r < t1) t1 = r; }
+    }
+  }
+  return t0 <= t1;
+}
+
+function polyHitCount(pts, boxes) {
+  let hits = 0;
+  for (const b of boxes) {
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (segHitsBox(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], b)) { hits++; break; }
+    }
+  }
+  return hits;
+}
+
+function roundedPolyPath(pts, rad = 12) {
+  if (pts.length < 3) return "M " + pts[0][0].toFixed(1) + " " + pts[0][1].toFixed(1) + " L " + pts[pts.length - 1][0].toFixed(1) + " " + pts[pts.length - 1][1].toFixed(1);
+  let d = "M " + pts[0][0].toFixed(1) + " " + pts[0][1].toFixed(1);
+  for (let i = 1; i < pts.length - 1; i++) {
+    const prev = pts[i - 1], cur = pts[i], nxt = pts[i + 1];
+    const d1 = Math.hypot(cur[0] - prev[0], cur[1] - prev[1]);
+    const d2 = Math.hypot(nxt[0] - cur[0], nxt[1] - cur[1]);
+    const r = Math.min(rad, d1 * 0.45, d2 * 0.45);
+    if (r < 1) { d += " L " + cur[0].toFixed(1) + " " + cur[1].toFixed(1); continue; }
+    const p1x = cur[0] - ((cur[0] - prev[0]) / d1) * r;
+    const p1y = cur[1] - ((cur[1] - prev[1]) / d1) * r;
+    const p2x = cur[0] + ((nxt[0] - cur[0]) / d2) * r;
+    const p2y = cur[1] + ((nxt[1] - cur[1]) / d2) * r;
+    d += " L " + p1x.toFixed(1) + " " + p1y.toFixed(1) + " Q " + cur[0].toFixed(1) + " " + cur[1].toFixed(1) + " " + p2x.toFixed(1) + " " + p2y.toFixed(1);
+  }
+  const last = pts[pts.length - 1];
+  return d + " L " + last[0].toFixed(1) + " " + last[1].toFixed(1);
+}
+
+function polyLength(pts) {
+  let len = 0;
+  for (let i = 0; i < pts.length - 1; i++) len += Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+  return len;
+}
+
+export function computeEdgeGeometry(a, z, style, opts = {}) {
+  const aw = Number(a.w) || NODE_LAYOUT_W, ah = Math.max(NODE_LAYOUT_H, Number(a.h) || NODE_LAYOUT_H);
+  const zw = Number(z.w) || NODE_LAYOUT_W, zh = Math.max(NODE_LAYOUT_H, Number(z.h) || NODE_LAYOUT_H);
   const acx = a.x + aw / 2, acy = a.y + ah / 2;
   const zcx = z.x + zw / 2, zcy = z.y + zh / 2;
   const dx = zcx - acx, dy = zcy - acy;
+  const pairOff = Number(opts.pairOffset) || 0;
+  const slot = Math.max(0, Number(opts.detourSlot) || 0);
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const obsBoxes = (opts.obstacles || [])
+    .filter((o) => o && o.id !== a.id && o.id !== z.id)
+    .map((o) => ({
+      x1: o.x - 14, y1: o.y - 14,
+      x2: o.x + (Number(o.w) || NODE_LAYOUT_W) + 14,
+      y2: o.y + Math.max(NODE_LAYOUT_H, Number(o.h) || NODE_LAYOUT_H) + 14
+    }));
   let x1, y1, x2, y2, dir;
   if (Math.abs(dx) >= Math.abs(dy) * 0.85) {
     dir = "h";
-    if (dx >= 0) { x1 = a.x + aw; y1 = acy; x2 = z.x; y2 = zcy; }
-    else { x1 = a.x; y1 = acy; x2 = z.x + zw; y2 = zcy; }
+    const ay = clamp(acy + pairOff, a.y + 22, a.y + ah - 22);
+    const zy = clamp(zcy + pairOff, z.y + 22, z.y + zh - 22);
+    if (dx >= 0) { x1 = a.x + aw; y1 = ay; x2 = z.x; y2 = zy; }
+    else { x1 = a.x; y1 = ay; x2 = z.x + zw; y2 = zy; }
   } else {
     dir = "v";
-    if (dy >= 0) { x1 = acx; y1 = a.y + ah; x2 = zcx; y2 = z.y; }
-    else { x1 = acx; y1 = a.y; x2 = zcx; y2 = z.y + zh; }
+    const ax = clamp(acx + pairOff, a.x + 24, a.x + aw - 24);
+    const zx = clamp(zcx + pairOff, z.x + 24, z.x + zw - 24);
+    if (dy >= 0) { x1 = ax; y1 = a.y + ah; x2 = zx; y2 = z.y; }
+    else { x1 = ax; y1 = a.y; x2 = zx; y2 = z.y + zh; }
   }
-  let d, mx, my, endAngle, startAngle;
+  let d, mx, my, endAngle, startAngle, basePts;
   if (style === "straight") {
+    basePts = [[x1, y1], [x2, y2]];
     d = "M " + x1.toFixed(1) + " " + y1.toFixed(1) + " L " + x2.toFixed(1) + " " + y2.toFixed(1);
     mx = (x1 + x2) / 2; my = (y1 + y2) / 2;
     endAngle = Math.atan2(y2 - y1, x2 - x1);
     startAngle = Math.atan2(y1 - y2, x1 - x2);
   } else if (style === "elbow") {
     if (dir === "h") {
-      const midX = (x1 + x2) / 2;
-      d = "M " + x1.toFixed(1) + " " + y1.toFixed(1) + " L " + midX.toFixed(1) + " " + y1.toFixed(1) + " L " + midX.toFixed(1) + " " + y2.toFixed(1) + " L " + x2.toFixed(1) + " " + y2.toFixed(1);
+      const midX = (x1 + x2) / 2 + pairOff * 0.45;
+      basePts = [[x1, y1], [midX, y1], [midX, y2], [x2, y2]];
+      d = roundedPolyPath(basePts, 10);
       mx = midX; my = (y1 + y2) / 2;
       endAngle = x2 >= midX ? 0 : Math.PI;
       startAngle = x1 >= midX ? 0 : Math.PI;
     } else {
-      const midY = (y1 + y2) / 2;
-      d = "M " + x1.toFixed(1) + " " + y1.toFixed(1) + " L " + x1.toFixed(1) + " " + midY.toFixed(1) + " L " + x2.toFixed(1) + " " + midY.toFixed(1) + " L " + x2.toFixed(1) + " " + y2.toFixed(1);
+      const midY = (y1 + y2) / 2 + pairOff * 0.45;
+      basePts = [[x1, y1], [x1, midY], [x2, midY], [x2, y2]];
+      d = roundedPolyPath(basePts, 10);
       mx = (x1 + x2) / 2; my = midY;
       endAngle = y2 >= midY ? Math.PI / 2 : -Math.PI / 2;
       startAngle = y1 >= midY ? Math.PI / 2 : -Math.PI / 2;
     }
   } else {
+    let c1x, c1y, c2x, c2y;
     if (dir === "h") {
       const sign = dx >= 0 ? 1 : -1;
       const off = Math.max(44, Math.abs(x2 - x1) * 0.48);
-      const c1x = x1 + sign * off, c1y = y1;
-      const c2x = x2 - sign * off, c2y = y2;
-      d = "M " + x1.toFixed(1) + " " + y1.toFixed(1) + " C " + c1x.toFixed(1) + " " + c1y.toFixed(1) + ", " + c2x.toFixed(1) + " " + c2y.toFixed(1) + ", " + x2.toFixed(1) + " " + y2.toFixed(1);
-      mx = 0.125 * x1 + 0.375 * c1x + 0.375 * c2x + 0.125 * x2;
-      my = 0.125 * y1 + 0.375 * c1y + 0.375 * c2y + 0.125 * y2;
-      endAngle = Math.atan2(y2 - c2y, x2 - c2x);
-      startAngle = Math.atan2(y1 - c1y, x1 - c1x);
+      c1x = x1 + sign * off; c1y = y1 + pairOff * 0.8;
+      c2x = x2 - sign * off; c2y = y2 + pairOff * 0.8;
     } else {
       const sign = dy >= 0 ? 1 : -1;
       const off = Math.max(44, Math.abs(y2 - y1) * 0.48);
-      const c1x = x1, c1y = y1 + sign * off;
-      const c2x = x2, c2y = y2 - sign * off;
-      d = "M " + x1.toFixed(1) + " " + y1.toFixed(1) + " C " + c1x.toFixed(1) + " " + c1y.toFixed(1) + ", " + c2x.toFixed(1) + " " + c2y.toFixed(1) + ", " + x2.toFixed(1) + " " + y2.toFixed(1);
-      mx = 0.125 * x1 + 0.375 * c1x + 0.375 * c2x + 0.125 * x2;
-      my = 0.125 * y1 + 0.375 * c1y + 0.375 * c2y + 0.125 * y2;
-      endAngle = Math.atan2(y2 - c2y, x2 - c2x);
-      startAngle = Math.atan2(y1 - c1y, x1 - c1x);
+      c1x = x1 + pairOff * 0.8; c1y = y1 + sign * off;
+      c2x = x2 + pairOff * 0.8; c2y = y2 - sign * off;
     }
+    basePts = [];
+    for (let s = 0; s <= 8; s++) {
+      const t = s / 8, mt = 1 - t;
+      basePts.push([
+        mt * mt * mt * x1 + 3 * mt * mt * t * c1x + 3 * mt * t * t * c2x + t * t * t * x2,
+        mt * mt * mt * y1 + 3 * mt * mt * t * c1y + 3 * mt * t * t * c2y + t * t * t * y2
+      ]);
+    }
+    d = "M " + x1.toFixed(1) + " " + y1.toFixed(1) + " C " + c1x.toFixed(1) + " " + c1y.toFixed(1) + ", " + c2x.toFixed(1) + " " + c2y.toFixed(1) + ", " + x2.toFixed(1) + " " + y2.toFixed(1);
+    mx = 0.125 * x1 + 0.375 * c1x + 0.375 * c2x + 0.125 * x2;
+    my = 0.125 * y1 + 0.375 * c1y + 0.375 * c2y + 0.125 * y2;
+    endAngle = Math.atan2(y2 - c2y, x2 - c2x);
+    startAngle = Math.atan2(y1 - c1y, x1 - c1x);
   }
-  return { d, x1, y1, x2, y2, mx, my, endAngle, startAngle };
+  const baseHits = obsBoxes.length ? polyHitCount(basePts, obsBoxes) : 0;
+  if (baseHits === 0) return { d, x1, y1, x2, y2, mx, my, endAngle, startAngle, detoured: false, hitCount: 0 };
+  const cands = [];
+  const minX = Math.min(a.x, z.x) - 20, maxX = Math.max(a.x + aw, z.x + zw) + 20;
+  const minY = Math.min(a.y, z.y) - 20, maxY = Math.max(a.y + ah, z.y + zh) + 20;
+  const bandBoxes = obsBoxes.filter((b) => b.x2 >= minX && b.x1 <= maxX && b.y2 >= minY && b.y1 <= maxY);
+  const rBound = bandBoxes.reduce((m, b) => Math.max(m, b.x2), Math.max(a.x + aw, z.x + zw));
+  const lBound = bandBoxes.reduce((m, b) => Math.min(m, b.x1), Math.min(a.x, z.x));
+  const tBound = bandBoxes.reduce((m, b) => Math.min(m, b.y1), Math.min(a.y, z.y));
+  const bBound = bandBoxes.reduce((m, b) => Math.max(m, b.y2), Math.max(a.y + ah, z.y + zh));
+  const step = 28 + slot * 16;
+  const ayS = clamp(acy + pairOff, a.y + 22, a.y + ah - 22);
+  const zyS = clamp(zcy + pairOff, z.y + 22, z.y + zh - 22);
+  const axS = clamp(acx + pairOff, a.x + 24, a.x + aw - 24);
+  const zxS = clamp(zcx + pairOff, z.x + 24, z.x + zw - 24);
+  const addCand = (pts, mxC, myC, sAng, eAng) => {
+    const hits = polyHitCount(pts, obsBoxes);
+    cands.push({ pts, hits, score: hits * 100000 + polyLength(pts), mx: mxC, my: myC, startAngle: sAng, endAngle: eAng });
+  };
+  const rX = rBound + step;
+  addCand([[a.x + aw, ayS], [rX, ayS], [rX, zyS], [z.x + zw, zyS]], rX, (ayS + zyS) / 2, Math.PI, Math.PI);
+  const lX = lBound - step;
+  addCand([[a.x, ayS], [lX, ayS], [lX, zyS], [z.x, zyS]], lX, (ayS + zyS) / 2, 0, 0);
+  const tY = tBound - step;
+  addCand([[axS, a.y], [axS, tY], [zxS, tY], [zxS, z.y]], (axS + zxS) / 2, tY, Math.PI / 2, Math.PI / 2);
+  const bY = bBound + step;
+  addCand([[axS, a.y + ah], [axS, bY], [zxS, bY], [zxS, z.y + zh]], (axS + zxS) / 2, bY, -Math.PI / 2, -Math.PI / 2);
+  cands.sort((u, v) => u.score - v.score);
+  const best = cands[0];
+  if (!best || best.hits >= baseHits) return { d, x1, y1, x2, y2, mx, my, endAngle, startAngle, detoured: false, hitCount: baseHits };
+  const pStart = best.pts[0], pEnd = best.pts[best.pts.length - 1];
+  return {
+    d: roundedPolyPath(best.pts, 12),
+    x1: pStart[0], y1: pStart[1], x2: pEnd[0], y2: pEnd[1],
+    mx: best.mx, my: best.my, endAngle: best.endAngle, startAngle: best.startAngle,
+    detoured: true, hitCount: best.hits
+  };
 }
 
 function arrowPathD(x, y, angle, size = 9) {
@@ -522,6 +629,16 @@ export class WhiteboardView {
     for (const el of [...lblSvg.children]) existingLabels.set(el.dataset.id, el);
     const keep = new Set();
     const pendingLabels = [];
+    const liveNodes = this.engine.getLiveNodes(b);
+    const pairBuckets = new Map();
+    for (const ed of edges) {
+      const pk = ed.from < ed.to ? (ed.from + "|" + ed.to) : (ed.to + "|" + ed.from);
+      if (!pairBuckets.has(pk)) pairBuckets.set(pk, []);
+      pairBuckets.get(pk).push(ed.id);
+    }
+    let detourSlot = 0;
+    const activeId = this.engine.ui.activeNodeId;
+    const selIds = this.engine.ui.selectedNodeIds;
 
     for (const e of edges) {
       const a = b.nodes[e.from];
@@ -532,6 +649,7 @@ export class WhiteboardView {
       let g = existing.get(e.id);
       if (!g) {
         g = document.createElementNS(SVG_NS, "g");
+        g.setAttribute("class", "edge-group");
         g.dataset.id = e.id;
         const hit = document.createElementNS(SVG_NS, "path");
         hit.setAttribute("class", "edge-hit");
@@ -560,13 +678,25 @@ export class WhiteboardView {
         lblSvg.appendChild(lg);
       }
       const ep = sanitizeEdgeProps(e);
-      const geo = computeEdgeGeometry(a, z, ep.style);
+      const pk = e.from < e.to ? (e.from + "|" + e.to) : (e.to + "|" + e.from);
+      const bucket = pairBuckets.get(pk) || [e.id];
+      const bIdx = bucket.indexOf(e.id);
+      const pairOffset = bucket.length > 1 ? (bIdx - (bucket.length - 1) / 2) * 24 : 0;
+      const geo = computeEdgeGeometry(a, z, ep.style, { obstacles: liveNodes, pairOffset, detourSlot });
+      if (geo.detoured) detourSlot++;
       const isFocusedEdge = Boolean(focusSet && focusSet.has(e.from) && focusSet.has(e.to));
+      const isRelated = isFocusedEdge ||
+        (Boolean(activeId) && (e.from === activeId || e.to === activeId)) ||
+        (Boolean(selIds && selIds.size) && (selIds.has(e.from) || selIds.has(e.to)));
       const dimmed = Boolean(focusSet && !isFocusedEdge);
+      g.setAttribute("class", "edge-group" + (isRelated ? " is-related" : ""));
       g.dataset.color = ep.color;
+      g.dataset.dash = ep.dash;
       lg.dataset.color = ep.color;
+      lg.dataset.dash = ep.dash;
       lg.classList.toggle("dimmed", dimmed);
       lg.classList.toggle("is-focused", isFocusedEdge);
+      lg.classList.toggle("is-related", isRelated);
       g.querySelector(".edge-hit").setAttribute("d", geo.d);
       const lineEl = g.querySelector(".edge-line");
       lineEl.setAttribute("d", geo.d);
@@ -588,6 +718,7 @@ export class WhiteboardView {
       const hasLabel = Boolean(e.label && e.label.trim());
       const shownLabel = hasLabel ? e.label.trim() : "+";
       const w = hasLabel ? estimateEdgeLabelWidth(shownLabel) : 24;
+      lg.classList.toggle("is-empty-lbl", !hasLabel);
       pendingLabels.push({ lg, mx: geo.mx, my: geo.my, w, hasLabel, shownLabel, color: ep.color });
     }
 
@@ -598,7 +729,12 @@ export class WhiteboardView {
       let cy = item.my;
       for (const dy of yOffsets) {
         const candY = item.my + dy;
-        const hit = placed.some((p) => Math.abs(item.mx - p.mx) < (item.w + p.w) / 2 + 6 && Math.abs(candY - p.cy) < 26);
+        const hitLabel = placed.some((p) => Math.abs(item.mx - p.mx) < (item.w + p.w) / 2 + 6 && Math.abs(candY - p.cy) < 26);
+        const hitNode = liveNodes.some((n) => {
+          const nw = Number(n.w) || NODE_LAYOUT_W, nh = Math.max(NODE_LAYOUT_H, Number(n.h) || NODE_LAYOUT_H);
+          return (item.mx + item.w / 2 > n.x - 4) && (item.mx - item.w / 2 < n.x + nw + 4) && (candY + 13 > n.y - 4) && (candY - 13 < n.y + nh + 4);
+        });
+        const hit = hitLabel || hitNode;
         if (!hit) { cy = candY; break; }
       }
       placed.push({ mx: item.mx, cy, w: item.w });

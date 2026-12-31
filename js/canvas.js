@@ -1,4 +1,4 @@
-import { NODE_LAYOUT_W, NODE_LAYOUT_H } from './data.js?v=v8';
+import { NODE_LAYOUT_W, NODE_LAYOUT_H } from './data.js?v=v9';
 
 const DRAG_THRESHOLD = 5;
 const SNAP_THRESHOLD = 10;
@@ -148,7 +148,7 @@ export class CanvasController {
       this.els.world.style.transform = "translate3d(" + vp.x.toFixed(1) + "px," + vp.y.toFixed(1) + "px,0) scale(" + vp.scale.toFixed(4) + ")";
     }
     if (this.els.zoomHud) this.els.zoomHud.textContent = Math.round(vp.scale * 100) + "%";
-    const tier = vp.scale >= 0.85 ? "detail" : (vp.scale >= 0.5 ? "overview" : "map");
+    const tier = vp.scale >= 0.85 ? "detail" : (vp.scale >= 0.36 ? "overview" : "map");
     if (this.els.stage && this.els.stage.dataset.zoomTier !== tier) this.els.stage.dataset.zoomTier = tier;
   }
 

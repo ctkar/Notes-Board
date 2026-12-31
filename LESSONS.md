@@ -54,3 +54,5 @@
 - **現象**：`v8` Part 3B 顯示 `Written (12)` 含 `LESSONS.md`，但 `GIT COMMIT OK (14 files)` 漏咗 `LESSONS.md`。
 - **根因**：`runGit()` 對輸出執行 `.trim()`，削走第 1 行 ` M LESSONS.md` 開頭空格，令 `line.slice(3)` 變成 `ESSONS.md` 而無法命中白名單。
 - **防範**：解析 `git status --porcelain` 嚴禁先 `.trim()`；僅標準化換行後逐行切片（或用正則剝除狀態欄）。
+- **v9 #11（分區框甩灰＋錯塞 AI 掣＋連線穿卡）**：`.group-frame` 與 `[data-color]` 同權重後蓋前洗走語義色 -> 永久規則：凡含 `[data-color]` 嘅元件只用 `:where(...)` 兜底，邊框用 `var(--sc-border)`；非 AI 建圖動作禁塞入 `aiPopover`；連線必做 AABB 避障外繞＋雙向分距＋虛線靜態淡化。
+- **v9 #12（Test 19 假全綠＋全檔 CSS 字串誤殺）**：`test()` 屬同步執行函式唔支援 `async`，致 `await import` 失敗遲發拋錯；全檔禁用 `dashed var(--border-strong)` 誤中其他非分區框元件 -> 永久規則：無頭測試必保持同步頂層 import，CSS 斷言必用區塊正則鎖定目標選擇器。

@@ -152,6 +152,17 @@ if (!appSrcChk.includes("startStudySession") || !appSrcChk.includes("createStati
 if (!read("css/app.css").includes("/* v8-study-loop-styles */") || !cssClean.includes(".study-backdrop")) {
   errors.push("v8 guard failed: css/app.css missing v8 study loop styles");
 }
+if (!read("css/app.css").includes("/* v9-frame-color-and-edge-routing */") || !cssClean.includes(":where(.group-frame)")) {
+  errors.push("v9 guard failed: css/app.css missing zero-specificity :where(.group-frame) color fix");
+}
+const aiPopIdx = html.indexOf('id="aiPopover"');
+const addFrIdx = html.indexOf('id="btnAddFrame"');
+if (addFrIdx < 0 || (aiPopIdx >= 0 && addFrIdx > aiPopIdx)) {
+  errors.push("v9 guard failed: btnAddFrame must live in bottomDock, not inside aiPopover");
+}
+if (!viewSrc.includes("export function computeEdgeGeometry") || !viewSrc.includes("detoured")) {
+  errors.push("v9 guard failed: js/view.js missing obstacle-aware computeEdgeGeometry");
+}
 const bannedRe = /SpeechRecognition|webkitSpeechRecognition|OpenDyslexic|elkjs|bionic/i;
 for (const rel of scanTargets) {
   if (bannedRe.test(read(rel))) errors.push("Forbidden dependency/mode detected in " + rel);

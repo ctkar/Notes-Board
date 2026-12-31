@@ -507,23 +507,25 @@ html[data-ui-mode="desktop"] .sidebar.collapsed { display: none; }
 [data-color="amber"] { --sc-line: var(--c-amber-line); --sc-border: var(--c-amber-border); --sc-soft: var(--c-amber-soft); --sc-pill: var(--c-amber-pill); --sc-ink: var(--c-amber-ink); }
 [data-color="sage"] { --sc-line: var(--c-sage-line); --sc-border: var(--c-sage-border); --sc-soft: var(--c-sage-soft); --sc-pill: var(--c-sage-pill); --sc-ink: var(--c-sage-ink); }
 
-/* Calmed 2D Zone Frames (Neutral Background Field so Cards Pop) */
-.group-frame {
+/* v9-frame-color-and-edge-routing */
+:where(.group-frame) {
   --sc-line: var(--c-slate-line);
   --sc-border: var(--c-slate-border);
   --sc-soft: var(--c-slate-soft);
   --sc-pill: var(--c-slate-pill);
   --sc-ink: var(--c-slate-ink);
+}
+.group-frame {
   position: absolute;
   top: 0;
   left: 0;
-  border: 1.5px dashed var(--border-strong);
+  border: 1.5px dashed var(--sc-border);
   border-radius: 18px;
   background: var(--sc-soft);
 }
 .group-frame.resizing { border-style: solid; border-color: var(--sc-line); }
 .group-frame.selected { border-color: var(--sc-line); border-width: 2px; }
-.group-frame[data-locked="true"] { border-style: solid; border-color: var(--border); }
+.group-frame[data-locked="true"] { border-style: solid; border-color: var(--sc-border); }
 .frame-head {
   position: absolute;
   top: -17px;
@@ -728,17 +730,33 @@ html[data-theme="dark"] .img-occlude-wrap img { filter: brightness(0.92); }
 .canvas-stage[data-zoom-tier="map"] .node-title { font-size: 21px; line-height: 1.28; }
 .canvas-stage[data-zoom-tier="map"] .stack-pill { display: none; }
 .canvas-stage[data-zoom-tier="map"] .frame-title { font-size: 16px; max-width: 300px; }
+.canvas-stage[data-zoom-tier="overview"] .edge-label-g.is-empty-lbl,
 .canvas-stage[data-zoom-tier="map"] .edge-label-g { opacity: 0; }
+.canvas-stage[data-zoom-tier="overview"] .edge-label-g.is-empty-lbl:hover,
 .canvas-stage[data-zoom-tier="map"] .edge-label-g:hover,
-.canvas-stage[data-zoom-tier="map"] .edge-label-g.is-focused { opacity: 1; }
+.canvas-stage[data-zoom-tier="map"] .edge-label-g.is-focused,
+.canvas-stage[data-zoom-tier="map"] .edge-label-g.is-related { opacity: 1; }
 
 /* Elastic / Straight / Elbow Edges & Capsule Badges (Static 0fps) */
 .edge-hit { pointer-events: stroke; cursor: pointer; fill: none; stroke: transparent; stroke-width: 20; }
 .edge-line { fill: none; stroke: var(--c-slate-line); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
-.edge-line[data-dash="dashed"] { stroke-dasharray: 6 5; }
+.edge-line[data-dash="dashed"] { stroke-dasharray: 6 5; opacity: 0.42; stroke-width: 1.65; }
+.edge-group[data-dash="dashed"] .edge-arrow-end,
+.edge-group[data-dash="dashed"] .edge-arrow-start { opacity: 0.48; }
+.edge-group.is-related .edge-line,
+.edge-group.is-related .edge-arrow-end,
+.edge-group.is-related .edge-arrow-start,
+.edge-group:hover .edge-line,
+.edge-group:hover .edge-arrow-end,
+.edge-group:hover .edge-arrow-start { opacity: 1; stroke-width: 2.2; }
 .edge-line[data-color] { stroke: var(--sc-line); }
+.edge-group .edge-line.dimmed,
 .edge-line.dimmed { opacity: 0.14; }
 .edge-label-g { pointer-events: auto; cursor: pointer; }
+.edge-label-g[data-dash="dashed"] { opacity: 0.62; }
+.edge-label-g.is-related,
+.edge-label-g.is-focused,
+.edge-label-g:hover { opacity: 1; }
 .edge-label-g.dimmed { opacity: 0.14; }
 .edge-label-bg { fill: var(--surface); stroke: var(--c-slate-border); stroke-width: 1.5; }
 .edge-label-bg[data-color] { stroke: var(--sc-line); }
