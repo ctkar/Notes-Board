@@ -1,8 +1,8 @@
-import { mergeStudyLog, sanitizeHqas, sanitizeSrsState, sanitizeStudyLog } from './study.js?v=v11';
+import { mergeStudyLog, sanitizeHqas, sanitizeSrsState, sanitizeStudyLog } from './study.js?v=v12';
 
 export const SCHEMA_VER = 1;
 export const DEFAULT_SUBJECTS = ['CHIN', 'ENG', 'MATH'];
-export const SEMANTIC_COLORS = ['slate', 'blue', 'purple', 'rose', 'amber', 'sage'];
+export const SEMANTIC_COLORS = ['slate', 'blue', 'sky', 'indigo', 'purple', 'plum', 'rose', 'coral', 'amber', 'olive', 'sage', 'teal'];
 export const EDGE_STYLES = ['curve', 'straight', 'elbow'];
 export const EDGE_DASHES = ['solid', 'dashed'];
 export const EDGE_ARROWS = ['end', 'both', 'none'];

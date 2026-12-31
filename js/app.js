@@ -1,11 +1,11 @@
-import { NODE_LAYOUT_W, NODE_LAYOUT_H, SEMANTIC_COLORS, createInitialState, sanitizeEdgeProps, uid } from './data.js?v=v11';
-import { putBlob, uploadToCloudinary } from './idb.js?v=v11';
-import { NotesEngine } from './engine.js?v=v11';
-import { getCloudProjectId, getCurrentUser, initAuthState, isCloudConfigured, loadLocalState, preloadFirebase, saveLocalState, signInGoogle, signInGoogleRedirect, signOutGoogle, syncWithCloud } from './net.js?v=v11';
-import { compileBoardMarkdown, compileWeaknessMarkdown } from './export.js?v=v11';
-import { TTS_LANGS, createStaticStudyTimer, reviewNodeFsrs, sanitizeSrsState } from './study.js?v=v11';
-import { CanvasController } from './canvas.js?v=v11';
-import { WhiteboardView, makeIcon, setBtnContent, setPopoverRow } from './view.js?v=v11';
+import { NODE_LAYOUT_W, NODE_LAYOUT_H, SEMANTIC_COLORS, createInitialState, sanitizeEdgeProps, uid } from './data.js?v=v12';
+import { putBlob, uploadToCloudinary } from './idb.js?v=v12';
+import { NotesEngine } from './engine.js?v=v12';
+import { getCloudProjectId, getCurrentUser, initAuthState, isCloudConfigured, loadLocalState, preloadFirebase, saveLocalState, signInGoogle, signInGoogleRedirect, signOutGoogle, syncWithCloud } from './net.js?v=v12';
+import { compileBoardMarkdown, compileWeaknessMarkdown } from './export.js?v=v12';
+import { TTS_LANGS, createStaticStudyTimer, reviewNodeFsrs, sanitizeSrsState } from './study.js?v=v12';
+import { CanvasController } from './canvas.js?v=v12';
+import { WhiteboardView, makeIcon, setBtnContent, setPopoverRow } from './view.js?v=v12';
 
 const els = {
   sidebar: document.getElementById("sidebar"),
@@ -175,7 +175,11 @@ els.modalBackdrop.addEventListener("click", (e) => {
   if (e.target === els.modalBackdrop) closeModal();
 });
 
-const COLOR_LABELS = { slate: "岩灰", blue: "靛藍", purple: "煙紫", rose: "莓紅", amber: "琥珀", sage: "苔綠" };
+const COLOR_LABELS = {
+  slate: "岩灰", blue: "靛藍", sky: "晴藍", indigo: "深靛",
+  purple: "煙紫", plum: "梅粉", rose: "莓紅", coral: "珊瑚",
+  amber: "琥珀", olive: "橄欖", sage: "苔綠", teal: "松石"
+};
 
 function buildSegGroup(labelText, options, initialVal, onPick) {
   const fg = document.createElement("div");
@@ -217,7 +221,9 @@ function buildColorSwatches(labelText, initialVal, onPick) {
     b.type = "button";
     b.className = "color-swatch" + (c === initialVal ? " active" : "");
     b.dataset.color = c;
-    b.setAttribute("aria-label", COLOR_LABELS[c]);
+    const cLabel = COLOR_LABELS[c] || c;
+    b.setAttribute("aria-label", cLabel);
+    b.title = cLabel;
     b.addEventListener("click", () => {
       for (const x of btns) x.classList.remove("active");
       b.classList.add("active");

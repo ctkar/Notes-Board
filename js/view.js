@@ -1,6 +1,6 @@
-import { getBlob } from './idb.js?v=v11';
-import { SEMANTIC_COLORS, NODE_LAYOUT_W, NODE_LAYOUT_H, sanitizeCloudUrl, sanitizeEdgeProps, estimateEdgeLabelWidth, splitTitleBadge } from './data.js?v=v11';
-import { DAY_MS, TTS_LANGS, createSpeechQueue, sanitizeHqas, sanitizeSrsState, splitSpeechSentences } from './study.js?v=v11';
+import { getBlob } from './idb.js?v=v12';
+import { SEMANTIC_COLORS, NODE_LAYOUT_W, NODE_LAYOUT_H, sanitizeCloudUrl, sanitizeEdgeProps, estimateEdgeLabelWidth, splitTitleBadge } from './data.js?v=v12';
+import { DAY_MS, TTS_LANGS, createSpeechQueue, sanitizeHqas, sanitizeSrsState, splitSpeechSentences } from './study.js?v=v12';
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
