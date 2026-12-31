@@ -1,9 +1,35 @@
-import { NODE_LAYOUT_W, NODE_LAYOUT_H } from './data.js?v=v10';
+import { NODE_LAYOUT_W, NODE_LAYOUT_H } from './data.js?v=v11';
 
 const DRAG_THRESHOLD = 5;
 const SNAP_THRESHOLD = 10;
 const MIN_SCALE = 0.2;
 const DEFAULT_MAX_SCALE = 4.0;
+const ZOOM_STEP = 1.1;
+const WHEEL_DISCRETE_PX = 40;
+const WHEEL_TRACKPAD_K = 0.008;
+const ZOOM_SNAP_LO = 0.96;
+const ZOOM_SNAP_HI = 1.04;
+
+export function computeWheelZoom(deltaY, deltaMode = 0) {
+  if (!deltaY || !Number.isFinite(deltaY)) return { factor: 1, discrete: false };
+  const discrete = deltaMode !== 0 || Math.abs(deltaY) >= WHEEL_DISCRETE_PX;
+  if (discrete) {
+    return { factor: deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP, discrete: true };
+  }
+  const raw = Math.exp(-deltaY * WHEEL_TRACKPAD_K);
+  const factor = Math.max(1 / ZOOM_STEP, Math.min(ZOOM_STEP, raw));
+  return { factor, discrete: false };
+}
+
+export function resolveZoomScale(baseScale, factor, minScale, maxScale, snap100 = false) {
+  const safeBase = Number.isFinite(baseScale) && baseScale > 0 ? baseScale : 1;
+  let next = safeBase * factor;
+  if (snap100 && factor !== 1) {
+    if (factor > 1 && safeBase < 0.999 && next >= ZOOM_SNAP_LO && next <= 1.15) next = 1;
+    else if (factor < 1 && safeBase > 1.001 && next <= ZOOM_SNAP_HI && next >= 0.85) next = 1;
+  }
+  return Math.max(minScale, Math.min(maxScale, next));
+}
 
 export class CanvasController {
   constructor(engine, els, hooks = {}) {
@@ -188,13 +214,14 @@ export class CanvasController {
     this.flushLiveMove();
   }
 
-  zoomAt(factor, clientX, clientY) {
+  zoomAt(factor, clientX, clientY, snap100 = false) {
     this.cancelAnim();
     const rect = this.els.stage.getBoundingClientRect();
     const px = clientX - rect.left;
     const py = clientY - rect.top;
     const vp = this.getViewport();
-    const nextScale = this.clampScale(vp.scale * factor);
+    const nextScale = resolveZoomScale(vp.scale, factor, MIN_SCALE, this.getMaxScale(), snap100);
+    if (Math.abs(nextScale - vp.scale) < 1e-6) return;
     const ratio = nextScale / vp.scale;
     vp.x = px - (px - vp.x) * ratio;
     vp.y = py - (py - vp.y) * ratio;
@@ -203,7 +230,7 @@ export class CanvasController {
     this.scheduleRender();
   }
 
-  zoomCenter(factor) {
+  zoomCenter(factor, snap100 = true) {
     const rect = this.els.stage.getBoundingClientRect();
     const px = rect.width / 2;
     const py = rect.height / 2;
@@ -211,11 +238,16 @@ export class CanvasController {
     const baseX = this.animVp ? this.animVp.tx : vp.x;
     const baseY = this.animVp ? this.animVp.ty : vp.y;
     const baseS = this.animVp ? this.animVp.ts : vp.scale;
-    const nextScale = this.clampScale(baseS * factor);
+    const nextScale = resolveZoomScale(baseS, factor, MIN_SCALE, this.getMaxScale(), snap100);
+    if (Math.abs(nextScale - baseS) < 1e-6) return;
     const ratio = nextScale / baseS;
     const tx = px - (px - baseX) * ratio;
     const ty = py - (py - baseY) * ratio;
     this.animateViewportTo(tx, ty, nextScale, 160);
+  }
+
+  zoomStep(dir) {
+    this.zoomCenter(dir > 0 ? ZOOM_STEP : 1 / ZOOM_STEP, true);
   }
 
   fitView() {
@@ -308,8 +340,9 @@ export class CanvasController {
       e.preventDefault();
       this.cancelAnim();
       if (e.ctrlKey || e.metaKey) {
-        const factor = Math.exp(-e.deltaY * 0.008);
-        this.zoomAt(factor, e.clientX, e.clientY);
+        const z = computeWheelZoom(e.deltaY, e.deltaMode);
+        if (z.factor === 1) return;
+        this.zoomAt(z.factor, e.clientX, e.clientY, z.discrete);
       } else {
         const vp = this.getViewport();
         vp.x -= e.deltaX;

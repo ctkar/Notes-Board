@@ -1,11 +1,11 @@
-import { NODE_LAYOUT_W, NODE_LAYOUT_H, SEMANTIC_COLORS, createInitialState, sanitizeEdgeProps, uid } from './data.js?v=v10';
-import { putBlob, uploadToCloudinary } from './idb.js?v=v10';
-import { NotesEngine } from './engine.js?v=v10';
-import { getCloudProjectId, getCurrentUser, initAuthState, isCloudConfigured, loadLocalState, preloadFirebase, saveLocalState, signInGoogle, signInGoogleRedirect, signOutGoogle, syncWithCloud } from './net.js?v=v10';
-import { compileBoardMarkdown, compileWeaknessMarkdown } from './export.js?v=v10';
-import { TTS_LANGS, createStaticStudyTimer, reviewNodeFsrs, sanitizeSrsState } from './study.js?v=v10';
-import { CanvasController } from './canvas.js?v=v10';
-import { WhiteboardView, makeIcon, setBtnContent, setPopoverRow } from './view.js?v=v10';
+import { NODE_LAYOUT_W, NODE_LAYOUT_H, SEMANTIC_COLORS, createInitialState, sanitizeEdgeProps, uid } from './data.js?v=v11';
+import { putBlob, uploadToCloudinary } from './idb.js?v=v11';
+import { NotesEngine } from './engine.js?v=v11';
+import { getCloudProjectId, getCurrentUser, initAuthState, isCloudConfigured, loadLocalState, preloadFirebase, saveLocalState, signInGoogle, signInGoogleRedirect, signOutGoogle, syncWithCloud } from './net.js?v=v11';
+import { compileBoardMarkdown, compileWeaknessMarkdown } from './export.js?v=v11';
+import { TTS_LANGS, createStaticStudyTimer, reviewNodeFsrs, sanitizeSrsState } from './study.js?v=v11';
+import { CanvasController } from './canvas.js?v=v11';
+import { WhiteboardView, makeIcon, setBtnContent, setPopoverRow } from './view.js?v=v11';
 
 const els = {
   sidebar: document.getElementById("sidebar"),
@@ -1029,8 +1029,8 @@ function initIconsAndBindings() {
   els.healthBarUndo.addEventListener("click", () => { if (engine.undo()) { hideHealthBar(); toast("已復原"); } });
   els.healthBarClose.addEventListener("click", hideHealthBar);
 
-  document.getElementById("btnZoomOut").addEventListener("click", () => canvas.zoomCenter(0.84));
-  document.getElementById("btnZoomIn").addEventListener("click", () => canvas.zoomCenter(1.19));
+  document.getElementById("btnZoomOut").addEventListener("click", () => canvas.zoomStep(-1));
+  document.getElementById("btnZoomIn").addEventListener("click", () => canvas.zoomStep(1));
   els.zoomHud.addEventListener("click", () => canvas.fitView());
 
   document.getElementById("btnAutoLayout").addEventListener("click", () => {
