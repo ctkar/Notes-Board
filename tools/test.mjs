@@ -593,4 +593,98 @@ test('20. v13 single-source 12 colors, strict #hex sanitizer, negative word case
   assert.ok(htmlTxt.includes('id="colorFilterPopover"'), 'Missing #colorFilterPopover');
 });
 
+test('21. v14 color filter 1-hop context focus, same-color dashed edge, no neighbor-pair leak & intersections', () => {
+  const eng = new NotesEngine(createInitialState(1000));
+  const demoIds = eng.getLiveNodes().map((n) => n.id);
+  if (demoIds.length) eng.deleteNodes(demoIds);
+  assert.equal(eng.getLiveNodes().length, 0);
+  assert.equal(eng.getLiveEdges().length, 0);
+
+  const nTarget = eng.addNode({ title: 'T', color: 'rose', mastery: 'red', x: 20, y: 40 });
+  const nNbr1 = eng.addNode({ title: 'N1', color: 'blue', mastery: 'red', x: 420, y: 40 });
+  const nNbr2 = eng.addNode({ title: 'N2', color: 'amber', mastery: 'green', x: 700, y: 40 });
+  const nFar = eng.addNode({ title: 'F', color: 'olive', mastery: 'green', x: 20, y: 400 });
+  const nIso = eng.addNode({ title: 'I', color: 'sage', mastery: 'green', x: 320, y: 400 });
+  const nDashSrc = eng.addNode({ title: 'DS', color: 'teal', mastery: 'green', x: 1080, y: 40 });
+  const nDashDst = eng.addNode({ title: 'DD', color: 'plum', mastery: 'green', x: 1380, y: 40 });
+  const nNone = eng.addNode({ title: 'NONE', color: '', mastery: 'green', x: 1080, y: 380 });
+  const nHex = eng.addNode({ title: 'HEX', color: '#DDEEFF', mastery: 'green', x: 1380, y: 380 });
+
+  const fTarget = eng.addFrame({ title: 'FT', color: 'slate', x: 0, y: 0, w: 320, h: 240 });
+  const fNbr = eng.addFrame({ title: 'FN', color: 'slate', x: 400, y: 0, w: 620, h: 240 });
+  const fFar = eng.addFrame({ title: 'FF', color: 'slate', x: 0, y: 360, w: 620, h: 240 });
+
+  const b = eng.getBoard();
+  b.edges.e_t1 = { id: 'e_t1', from: nTarget.id, to: nNbr1.id, label: 'L1', style: 'curve', dash: 'solid', arrow: 'end', color: 'blue', updatedAt: 1000, deletedAt: 0 };
+  b.edges.e_t2 = { id: 'e_t2', from: nNbr2.id, to: nTarget.id, label: 'L2', style: 'curve', dash: 'solid', arrow: 'end', color: 'amber', updatedAt: 1000, deletedAt: 0 };
+  b.edges.e_t3 = { id: 'e_t3', from: nNbr1.id, to: nNbr2.id, label: 'LEAK', style: 'curve', dash: 'solid', arrow: 'end', color: 'blue', updatedAt: 1000, deletedAt: 0 };
+  b.edges.e_t4 = { id: 'e_t4', from: nDashSrc.id, to: nDashDst.id, label: 'TRIP', style: 'curve', dash: 'dashed', arrow: 'end', color: 'rose', updatedAt: 1000, deletedAt: 0 };
+  b.edges.e_t5 = { id: 'e_t5', from: nFar.id, to: nIso.id, label: 'DEF', style: 'curve', dash: 'solid', arrow: 'end', color: 'slate', updatedAt: 1000, deletedAt: 0 };
+  b.edges.e_t6 = { id: 'e_t6', from: nNone.id, to: nIso.id, label: 'N0', style: 'curve', dash: 'solid', arrow: 'end', color: 'slate', updatedAt: 1000, deletedAt: 0 };
+  b.edges.e_t7 = { id: 'e_t7', from: nHex.id, to: nFar.id, label: 'HX', style: 'curve', dash: 'solid', arrow: 'end', color: 'h:248', updatedAt: 1000, deletedAt: 0 };
+
+  eng.ui.colorFilter = '';
+  assert.equal(eng.getColorFilterFocus(), null);
+
+  eng.ui.colorFilter = 'rose';
+  const cf = eng.getColorFilterFocus();
+  assert.ok(cf);
+  assert.equal(cf.matchNodeIds.size, 1);
+  assert.equal(cf.matchNodeIds.has(nTarget.id), true);
+  assert.equal(cf.edgeIds.has('e_t1'), true);
+  assert.equal(cf.edgeIds.has('e_t2'), true);
+  assert.equal(cf.edgeIds.has('e_t3'), false, 'Neighbor-to-neighbor unrelated edge must stay dimmed');
+  assert.equal(cf.edgeIds.has('e_t4'), true, 'Same-color dashed edge must highlight');
+  assert.equal(cf.edgeIds.has('e_t5'), false);
+  assert.equal(cf.edgeIds.has('e_t6'), false);
+  assert.equal(cf.edgeIds.has('e_t7'), false);
+  assert.equal(cf.neighborNodeIds.has(nNbr1.id), true);
+  assert.equal(cf.neighborNodeIds.has(nNbr2.id), true);
+  assert.equal(cf.neighborNodeIds.has(nDashSrc.id), true);
+  assert.equal(cf.neighborNodeIds.has(nDashDst.id), true);
+  assert.equal(cf.neighborNodeIds.has(nFar.id), false);
+  assert.equal(cf.neighborNodeIds.has(nIso.id), false);
+  assert.equal(cf.neighborNodeIds.has(nNone.id), false);
+  assert.equal(cf.neighborNodeIds.has(nHex.id), false);
+  assert.equal(cf.frameIds.has(fTarget.id), true);
+  assert.equal(cf.frameIds.has(fNbr.id), true);
+  assert.equal(cf.frameIds.has(fFar.id), false);
+
+  eng.ui.unreadOnly = true;
+  const cfUnread = eng.getColorFilterFocus();
+  assert.equal(cfUnread.edgeIds.has('e_t1'), true);
+  assert.equal(cfUnread.edgeIds.has('e_t2'), false, 'Green neighbor hidden by unreadOnly must drop edge');
+  assert.equal(cfUnread.neighborNodeIds.has(nNbr1.id), true);
+  assert.equal(cfUnread.neighborNodeIds.has(nNbr2.id), false);
+  eng.ui.unreadOnly = false;
+
+  eng.ui.colorFilter = 'none';
+  const cfNone = eng.getColorFilterFocus();
+  assert.equal(cfNone.matchNodeIds.has(nNone.id), true);
+  assert.equal(cfNone.edgeIds.has('e_t6'), true);
+  assert.equal(cfNone.edgeIds.has('e_t5'), false, 'none filter must not light unrelated default slate edges');
+  assert.equal(cfNone.neighborNodeIds.has(nIso.id), true);
+
+  eng.ui.colorFilter = 'h:248';
+  const cfHex = eng.getColorFilterFocus();
+  assert.equal(cfHex.matchNodeIds.has(nHex.id), true);
+  assert.equal(cfHex.edgeIds.has('e_t7'), true);
+  assert.equal(cfHex.neighborNodeIds.has(nFar.id), true);
+
+  eng.ui.focusNodeId = nTarget.id;
+  const fs = eng.getFocusSet();
+  assert.equal(fs.has(nTarget.id), true);
+  assert.equal(fs.has(nNbr1.id), true);
+  assert.equal(fs.has(nNbr2.id), true);
+  assert.equal(fs.has(nDashSrc.id), false);
+
+  const cssTxtV14 = fsV9.readFileSync(new URL('../css/app.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n').replace(/\/\*[\s\S]*?\*\//g, '');
+  const nbrRule = cssTxtV14.match(/(?:^|\n)\.node-card\.filter-neighbor\s*\{([^}]*)\}/);
+  assert.ok(nbrRule && /opacity\s*:\s*0\.85\b/.test(nbrRule[1]), "Missing .node-card.filter-neighbor opacity: 0.85");
+  const viewTxtV14 = fsV9.readFileSync(new URL('../js/view.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.equal(viewTxtV14.includes('if (colorFilter && !matchesColorFilter('), false);
+  assert.equal(viewTxtV14.includes('if (colorFilter && (!matchesColorFilter('), false);
+  assert.equal(viewTxtV14.includes('const isRelated = !dimmed && ('), true);
+});
+
 console.log('ALL ' + passed + ' TESTS PASSED.');

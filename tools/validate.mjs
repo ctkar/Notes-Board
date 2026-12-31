@@ -290,6 +290,27 @@ if (!read("css/app.css").includes("/* v13-custom-hue-and-color-filter */") || !v
   errors.push("v13 guard failed: css/app.css missing dual-theme custom hue, conic-gradient wheel, or filter-dim rule");
 }
 
+// v14 guard: color filter 1-hop context focus, same-color edge highlight & specificity-safe dim
+const v14Eng = read("js/engine.js");
+const v14GfSig = "getColorFilterFocus() {";
+const v14GfIdx = v14Eng.indexOf(v14GfSig);
+const v14GfEnd = v14GfIdx >= 0 ? v10FindBlockEnd(v14Eng, v14GfIdx + v14GfSig.length - 1) : -1;
+const v14GfBody = v14GfEnd > v14GfIdx ? v14Eng.slice(v14GfIdx, v14GfEnd + 1) : "";
+if (!v14GfBody.includes("matchNodeIds.has(e.from) || matchNodeIds.has(e.to) || matchesColorFilter(ep.color, cf)")) {
+  errors.push("v14 guard failed: js/engine.js getColorFilterFocus missing independent edge match rule");
+}
+const v14ViewHits = (viewSrc.match(/this\.engine\.getColorFilterFocus\(\)/g) || []).length;
+if (v14ViewHits < 4 || viewSrc.includes("if (colorFilter && !matchesColorFilter(") || viewSrc.includes("if (colorFilter && (!matchesColorFilter(")) {
+  errors.push("v14 guard failed: js/view.js must use getColorFilterFocus across 4 renderers with zero hard-hide color continue");
+}
+if (!viewSrc.includes("const isRelated = !dimmed && (") || !viewSrc.includes("filter-neighbor")) {
+  errors.push("v14 guard failed: js/view.js missing dimmed-gated isRelated or filter-neighbor class");
+}
+const v14NbrCss = cssClean.match(/(?:^|\n)\.node-card\.filter-neighbor\s*\{([^}]*)\}/);
+if (!read("css/app.css").includes("/* v14-color-filter-focus */") || !v14NbrCss || !/opacity\s*:\s*0\.85\b/.test(v14NbrCss[1])) {
+  errors.push("v14 guard failed: css/app.css missing /* v14-color-filter-focus */ or .node-card.filter-neighbor opacity: 0.85");
+}
+
 if (errors.length) {
   console.error("VALIDATE FAILED (" + errors.length + "):");
   for (const err of errors) console.error("  [FAIL] " + err);

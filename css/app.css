@@ -1783,3 +1783,13 @@ html[data-theme="dark"] [data-color="custom"] {
 .color-hex-hint.is-err {
   color: var(--red);
 }
+
+/* v14-color-filter-focus */
+.node-card.filter-neighbor {
+  opacity: 0.85;
+}
+.node-card.filter-neighbor.selected,
+.node-card.filter-neighbor.active,
+.node-card.filter-neighbor:hover {
+  opacity: 1;
+}

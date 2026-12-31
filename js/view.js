@@ -1,6 +1,6 @@
-import { getBlob } from './idb.js?v=v13';
-import { SEMANTIC_COLORS, COLOR_LABELS, NODE_LAYOUT_W, NODE_LAYOUT_H, sanitizeCloudUrl, sanitizeColor, sanitizeEdgeProps, isCustomHue, parseCustomHue, hexToHueToken, formatColorLabel, matchesColorFilter, estimateEdgeLabelWidth, splitTitleBadge } from './data.js?v=v13';
-import { DAY_MS, TTS_LANGS, createSpeechQueue, sanitizeHqas, sanitizeSrsState, splitSpeechSentences } from './study.js?v=v13';
+import { getBlob } from './idb.js?v=v14';
+import { SEMANTIC_COLORS, COLOR_LABELS, NODE_LAYOUT_W, NODE_LAYOUT_H, sanitizeCloudUrl, sanitizeColor, sanitizeEdgeProps, isCustomHue, parseCustomHue, hexToHueToken, formatColorLabel, matchesColorFilter, estimateEdgeLabelWidth, splitTitleBadge } from './data.js?v=v14';
+import { DAY_MS, TTS_LANGS, createSpeechQueue, sanitizeHqas, sanitizeSrsState, splitSpeechSentences } from './study.js?v=v14';
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -701,15 +701,8 @@ export class WhiteboardView {
     for (const el of [...layer.children]) existing.set(el.dataset.id, el);
     const keep = new Set();
     const tourFid = this.engine.ui.focusFrameId;
-    const colorFilter = this.engine.ui.colorFilter || "";
-    const matchingFrameIds = new Set();
-    if (colorFilter) {
-      for (const n of this.engine.getLiveNodes()) {
-        if (this.engine.ui.unreadOnly && n.mastery !== "red" && !(n.srs && n.srs.hc)) continue;
-        if (!matchesColorFilter(n.color, colorFilter)) continue;
-        if (n.frameId) matchingFrameIds.add(n.frameId);
-      }
-    }
+    const colorFocus = this.engine.getColorFilterFocus();
+    const colorFilter = colorFocus ? colorFocus.colorFilter : "";
     for (const f of frames) {
       keep.add(f.id);
       let el = existing.get(f.id);
@@ -761,7 +754,7 @@ export class WhiteboardView {
       applyColorAttr(el, fColor);
       el.dataset.locked = f.locked ? "true" : "false";
       el.classList.toggle("tour-active", Boolean(tourFid && tourFid === f.id));
-      el.classList.toggle("filter-dim", Boolean(colorFilter && !matchesColorFilter(fColor, colorFilter) && !matchingFrameIds.has(f.id)));
+      el.classList.toggle("filter-dim", Boolean(colorFocus && !matchesColorFilter(fColor, colorFilter) && !colorFocus.frameIds.has(f.id)));
       el.querySelector(".frame-title").textContent = f.title;
       const lockBtn = el.querySelector(".frame-lock-btn");
       const lk = f.locked ? "lock" : "unlock";
@@ -779,6 +772,7 @@ export class WhiteboardView {
     const nodes = this.engine.getLiveNodes();
     this.els.emptyHint.classList.toggle("hidden", nodes.length > 0);
     const focusSet = this.engine.getFocusSet();
+    const colorFocus = this.engine.getColorFilterFocus();
     const stageRect = this.els.stage.getBoundingClientRect();
     const vp = this.engine.getBoard().viewport || { x: 0, y: 0, scale: 1 };
     const now = Date.now();
@@ -787,10 +781,8 @@ export class WhiteboardView {
     for (const el of [...layer.children]) existing.set(el.dataset.id, el);
     const keep = new Set();
 
-    const colorFilter = this.engine.ui.colorFilter || "";
     for (const n of nodes) {
       if (this.engine.ui.unreadOnly && n.mastery !== "red" && !(n.srs && n.srs.hc)) continue;
-      if (colorFilter && !matchesColorFilter(n.color, colorFilter)) continue;
       keep.add(n.id);
       let card = existing.get(n.id);
       if (!card) {
@@ -855,7 +847,13 @@ export class WhiteboardView {
       card.classList.toggle("selected", this.engine.ui.selectedNodeIds.has(n.id));
       card.classList.toggle("active", this.engine.ui.activeNodeId === n.id);
       card.classList.toggle("connect-src", this.engine.ui.connectFromId === n.id);
-      card.classList.toggle("dimmed", Boolean(focusSet && !focusSet.has(n.id)));
+      const inFocus = !focusSet || focusSet.has(n.id);
+      const inColorMatch = !colorFocus || colorFocus.matchNodeIds.has(n.id);
+      const inColorNeighbor = Boolean(colorFocus && colorFocus.neighborNodeIds.has(n.id));
+      const isDimmed = !inFocus || (!inColorMatch && !inColorNeighbor);
+      const isNeighbor = !isDimmed && Boolean(colorFocus) && !inColorMatch && inColorNeighbor;
+      card.classList.toggle("dimmed", isDimmed);
+      card.classList.toggle("filter-neighbor", isNeighbor);
 
       const first = (n.items && n.items[0]) || { type: "text", text: "" };
       const icoBox = card.querySelector(".node-type-ico");
@@ -926,6 +924,7 @@ export class WhiteboardView {
     const b = this.engine.getBoard();
     const edges = this.engine.getLiveEdges(b);
     const focusSet = this.engine.getFocusSet();
+    const colorFocus = this.engine.getColorFilterFocus();
     const existing = new Map();
     for (const el of [...svg.children]) existing.set(el.dataset.id, el);
     const existingLabels = new Map();
@@ -943,13 +942,11 @@ export class WhiteboardView {
     const activeId = this.engine.ui.activeNodeId;
     const selIds = this.engine.ui.selectedNodeIds;
 
-    const colorFilter = this.engine.ui.colorFilter || "";
     for (const e of edges) {
       const a = b.nodes[e.from];
       const z = b.nodes[e.to];
       if (!a || !z) continue;
       if (this.engine.ui.unreadOnly && ((a.mastery !== "red" && !(a.srs && a.srs.hc)) || (z.mastery !== "red" && !(z.srs && z.srs.hc)))) continue;
-      if (colorFilter && (!matchesColorFilter(a.color, colorFilter) || !matchesColorFilter(z.color, colorFilter))) continue;
       keep.add(e.id);
       let g = existing.get(e.id);
       if (!g) {
@@ -989,11 +986,16 @@ export class WhiteboardView {
       const pairOffset = bucket.length > 1 ? (bIdx - (bucket.length - 1) / 2) * 24 : 0;
       const geo = computeEdgeGeometry(a, z, ep.style, { obstacles: liveNodes, pairOffset, detourSlot });
       if (geo.detoured) detourSlot++;
-      const isFocusedEdge = Boolean(focusSet && focusSet.has(e.from) && focusSet.has(e.to));
-      const isRelated = isFocusedEdge ||
+      const isFocusedByFocus = Boolean(focusSet && focusSet.has(e.from) && focusSet.has(e.to));
+      const isFocusedByColor = Boolean(colorFocus && colorFocus.edgeIds.has(e.id));
+      const hasFocus = Boolean(focusSet || colorFocus);
+      const isFocusedEdge = hasFocus && (!focusSet || isFocusedByFocus) && (!colorFocus || isFocusedByColor);
+      const dimmed = hasFocus && !isFocusedEdge;
+      const isRelated = !dimmed && (
+        isFocusedEdge ||
         (Boolean(activeId) && (e.from === activeId || e.to === activeId)) ||
-        (Boolean(selIds && selIds.size) && (selIds.has(e.from) || selIds.has(e.to)));
-      const dimmed = Boolean(focusSet && !isFocusedEdge);
+        (Boolean(selIds && selIds.size) && (selIds.has(e.from) || selIds.has(e.to)))
+      );
       g.setAttribute("class", "edge-group" + (isRelated ? " is-related" : ""));
       applyColorAttr(g, ep.color);
       g.dataset.dash = ep.dash;
@@ -1084,9 +1086,9 @@ export class WhiteboardView {
     minX -= 120; minY -= 120; maxX += 120; maxY += 120;
     const scale = Math.min(cssW / Math.max(1, maxX - minX), cssH / Math.max(1, maxY - minY));
     this.minimapBounds = { minX, minY, scale };
-    const mmFilter = this.engine.ui.colorFilter || "";
+    const mmColorFocus = this.engine.getColorFilterFocus();
     for (const n of nodes) {
-      ctx.globalAlpha = (!mmFilter || matchesColorFilter(n.color, mmFilter)) ? 1 : 0.18;
+      ctx.globalAlpha = !mmColorFocus ? 1 : (mmColorFocus.matchNodeIds.has(n.id) ? 1 : (mmColorFocus.neighborNodeIds.has(n.id) ? 0.65 : 0.16));
       ctx.fillStyle = n.mastery === "red" ? "#d64545" : n.mastery === "yellow" ? "#c9971c" : n.mastery === "green" ? "#2d935c" : "#6c7a76";
       ctx.fillRect((n.x - minX) * scale, (n.y - minY) * scale, Math.max(5, (n.w || NODE_LAYOUT_W) * scale), Math.max(4, (n.h || NODE_LAYOUT_H) * scale));
     }

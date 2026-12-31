@@ -1,5 +1,5 @@
-import { cloneData, createEmptyBoard, createInitialState, mergeAllBoards, parseImportPayload, sanitizeColor, sanitizeEdgeProps, uid, validateBackupPayload, NODE_LAYOUT_W, NODE_LAYOUT_H, estimateEdgeLabelWidth, edgeLabelGap, computeEdgeMidpoint, auditBoardClearance } from './data.js?v=v13';
-import { DAILY_CAP_PER_BOARD, buildStudyQueue, getLocalDayKey, reviewNodeFsrs, sanitizeHqas, sanitizeSrsState, sanitizeStudyLog } from './study.js?v=v13';
+import { cloneData, createEmptyBoard, createInitialState, mergeAllBoards, parseImportPayload, sanitizeColor, sanitizeEdgeProps, uid, validateBackupPayload, NODE_LAYOUT_W, NODE_LAYOUT_H, estimateEdgeLabelWidth, edgeLabelGap, computeEdgeMidpoint, auditBoardClearance, matchesColorFilter } from './data.js?v=v14';
+import { DAILY_CAP_PER_BOARD, buildStudyQueue, getLocalDayKey, reviewNodeFsrs, sanitizeHqas, sanitizeSrsState, sanitizeStudyLog } from './study.js?v=v14';
 
 export const MAX_HISTORY = 20;
 
@@ -1149,6 +1149,42 @@ export class NotesEngine {
       return set;
     }
     return null;
+  }
+
+  getColorFilterFocus() {
+    const cf = String(this.ui.colorFilter || "").trim().toLowerCase();
+    if (!cf) return null;
+    const b = this.getBoard();
+    const liveNodes = this.getLiveNodes(b);
+    const unreadOnly = Boolean(this.ui.unreadOnly);
+    const visibleIds = new Set();
+    const matchNodeIds = new Set();
+    const neighborNodeIds = new Set();
+    const edgeIds = new Set();
+    const frameIds = new Set();
+    for (const n of liveNodes) {
+      if (unreadOnly && n.mastery !== "red" && !(n.srs && n.srs.hc)) continue;
+      visibleIds.add(n.id);
+      if (matchesColorFilter(n.color, cf)) {
+        matchNodeIds.add(n.id);
+        if (n.frameId) frameIds.add(n.frameId);
+      }
+    }
+    const nodeMap = b && b.nodes ? b.nodes : {};
+    for (const e of this.getLiveEdges(b)) {
+      if (!visibleIds.has(e.from) || !visibleIds.has(e.to)) continue;
+      const ep = sanitizeEdgeProps(e);
+      if (matchNodeIds.has(e.from) || matchNodeIds.has(e.to) || matchesColorFilter(ep.color, cf)) {
+        edgeIds.add(e.id);
+        if (!matchNodeIds.has(e.from)) neighborNodeIds.add(e.from);
+        if (!matchNodeIds.has(e.to)) neighborNodeIds.add(e.to);
+      }
+    }
+    for (const nid of neighborNodeIds) {
+      const nn = nodeMap[nid];
+      if (nn && nn.frameId) frameIds.add(nn.frameId);
+    }
+    return { colorFilter: cf, matchNodeIds, neighborNodeIds, edgeIds, frameIds };
   }
 
   exportState() {

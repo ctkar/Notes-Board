@@ -66,3 +66,8 @@
 - 症狀：v13 Part 1 跑 tools/test.mjs Test 11 失敗（實際 h:300，預期 slate）。
 - 根因：hexToHueToken 用 ^#? 令 3/6 字母 [a-f] 無效字串（如 bad -> #bbaadd）被誤當 Hex 色。
 - 永久防線：enum/JSON/備份消毒必呼叫 hexToHueToken(s, true) 強制 # 前綴；UI Hex 框才開 requireHash=false，並必測 bad/ace/add/facade/ddeeff 反例。
+
+## 15. 篩色專注誤亮鄰居邊與箭頭特異性覆蓋（v14）
+- **現象**：舊版篩色以 `continue` 硬隱藏非該色方塊與連線，睇唔到邊條線連去邊；若直接將鄰居塞入 `focusSet` 再做 `&&`，兩張無關鄰居卡之間嘅線會誤亮。
+- **根因**：`css/app.css` 入面 `.edge-group.is-related .edge-arrow-end` `(0,3,0)` 特異性高過 `.edge-line.dimmed` `(0,2,0)`，若 `isRelated` 無閘住 `!dimmed`，無關箭頭唔會變淡。
+- **防範**：`js/engine.js` 新增 `getColorFilterFocus()` 以 `matchNodeIds.has(e.from) || matchNodeIds.has(e.to) || matchesColorFilter(ep.color, cf)` 獨立計邊；`js/view.js` 改用 `const isRelated = !dimmed && (`，並以 `.node-card.filter-neighbor`（`opacity: 0.85`）區分主次。
