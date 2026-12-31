@@ -1,17 +1,77 @@
-import { mergeStudyLog, sanitizeHqas, sanitizeSrsState, sanitizeStudyLog } from './study.js?v=v12';
+import { mergeStudyLog, sanitizeHqas, sanitizeSrsState, sanitizeStudyLog } from './study.js?v=v13';
 
 export const SCHEMA_VER = 1;
 export const DEFAULT_SUBJECTS = ['CHIN', 'ENG', 'MATH'];
 export const SEMANTIC_COLORS = ['slate', 'blue', 'sky', 'indigo', 'purple', 'plum', 'rose', 'coral', 'amber', 'olive', 'sage', 'teal'];
+export const COLOR_LABELS = {
+  slate: '岩灰', blue: '靛藍', sky: '晴藍', indigo: '深靛',
+  purple: '煙紫', plum: '梅粉', rose: '莓紅', coral: '珊瑚',
+  amber: '琥珀', olive: '橄欖', sage: '苔綠', teal: '松石'
+};
+export const CUSTOM_HUE_RE = /^h:(?:[0-9]|[1-9]\d|[12]\d\d|3[0-5]\d)$/;
 export const EDGE_STYLES = ['curve', 'straight', 'elbow'];
 export const EDGE_DASHES = ['solid', 'dashed'];
 export const EDGE_ARROWS = ['end', 'both', 'none'];
 export const NODE_LAYOUT_W = 224;
 export const NODE_LAYOUT_H = 148;
 
+export function isCustomHue(val) {
+  return CUSTOM_HUE_RE.test(String(val || '').trim().toLowerCase());
+}
+
+export function parseCustomHue(val) {
+  const s = String(val || '').trim().toLowerCase();
+  if (!CUSTOM_HUE_RE.test(s)) return null;
+  return Number(s.slice(2));
+}
+
+export function hexToHueToken(raw, requireHash = false) {
+  const re = requireHash ? /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/ : /^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+  const m = String(raw || '').trim().match(re);
+  if (!m) return null;
+  let hex = m[1].toLowerCase();
+  if (hex.length === 3) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+  const r = parseInt(hex.slice(0, 2), 16) / 255;
+  const g = parseInt(hex.slice(2, 4), 16) / 255;
+  const b = parseInt(hex.slice(4, 6), 16) / 255;
+  const lin = (v) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+  const lr = lin(r);
+  const lg = lin(g);
+  const lb = lin(b);
+  const l_ = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+  const m_ = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+  const s_ = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+  const a = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_;
+  const okb = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_;
+  if (Math.hypot(a, okb) < 0.008) return 'slate';
+  let hue = Math.round((Math.atan2(okb, a) * 180) / Math.PI);
+  if (hue < 0) hue += 360;
+  if (hue >= 360) hue -= 360;
+  return 'h:' + hue;
+}
+
 export function sanitizeColor(val, fallback = 'slate') {
   const s = String(val || '').trim().toLowerCase();
-  return SEMANTIC_COLORS.includes(s) ? s : fallback;
+  if (!s) return fallback;
+  if (SEMANTIC_COLORS.includes(s) || CUSTOM_HUE_RE.test(s)) return s;
+  const hx = hexToHueToken(s, true);
+  return hx || fallback;
+}
+
+export function formatColorLabel(val) {
+  const s = String(val || '').trim().toLowerCase();
+  if (!s || s === 'none') return '預設無色';
+  if (Object.prototype.hasOwnProperty.call(COLOR_LABELS, s)) return COLOR_LABELS[s];
+  const h = parseCustomHue(s);
+  return h === null ? '預設無色' : ('色相 ' + h + '°');
+}
+
+export function matchesColorFilter(nodeColor, filterVal) {
+  const f = String(filterVal || '').trim().toLowerCase();
+  if (!f) return true;
+  const nc = String(nodeColor || '').trim().toLowerCase();
+  if (f === 'none') return !nc;
+  return nc === f;
 }
 
 export function sanitizeEdgeProps(edge = {}) {

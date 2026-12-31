@@ -1,5 +1,5 @@
-import { cloneData, createEmptyBoard, createInitialState, mergeAllBoards, parseImportPayload, sanitizeColor, sanitizeEdgeProps, uid, validateBackupPayload, NODE_LAYOUT_W, NODE_LAYOUT_H, estimateEdgeLabelWidth, edgeLabelGap, computeEdgeMidpoint, auditBoardClearance } from './data.js?v=v12';
-import { DAILY_CAP_PER_BOARD, buildStudyQueue, getLocalDayKey, reviewNodeFsrs, sanitizeHqas, sanitizeSrsState, sanitizeStudyLog } from './study.js?v=v12';
+import { cloneData, createEmptyBoard, createInitialState, mergeAllBoards, parseImportPayload, sanitizeColor, sanitizeEdgeProps, uid, validateBackupPayload, NODE_LAYOUT_W, NODE_LAYOUT_H, estimateEdgeLabelWidth, edgeLabelGap, computeEdgeMidpoint, auditBoardClearance } from './data.js?v=v13';
+import { DAILY_CAP_PER_BOARD, buildStudyQueue, getLocalDayKey, reviewNodeFsrs, sanitizeHqas, sanitizeSrsState, sanitizeStudyLog } from './study.js?v=v13';
 
 export const MAX_HISTORY = 20;
 
@@ -16,6 +16,7 @@ export class NotesEngine {
       connectMode: false,
       magnetOn: true,
       unreadOnly: false,
+      colorFilter: '',
       focusNodeId: null,
       selfTestMask: false,
       searchQuery: '',

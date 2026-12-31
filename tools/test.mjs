@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fsV9 from 'node:fs';
 import { computeEdgeGeometry } from '../js/view.js';
-import { createInitialState, mergeAllBoards, sanitizeCloudUrl, stripBinaryForCloud, validateBackupPayload, NODE_LAYOUT_W, NODE_LAYOUT_H, estimateEdgeLabelWidth, splitTitleBadge, auditBoardClearance } from '../js/data.js';
+import { SEMANTIC_COLORS, COLOR_LABELS, isCustomHue, parseCustomHue, hexToHueToken, sanitizeColor, formatColorLabel, matchesColorFilter, parseImportPayload, createInitialState, mergeAllBoards, sanitizeCloudUrl, stripBinaryForCloud, validateBackupPayload, NODE_LAYOUT_W, NODE_LAYOUT_H, estimateEdgeLabelWidth, splitTitleBadge, auditBoardClearance } from '../js/data.js';
 import { NotesEngine, MAX_HISTORY } from '../js/engine.js';
 import { compileBoardMarkdown, compileWeaknessMarkdown } from '../js/export.js';
 import { FSRS6_W, DAILY_CAP_PER_BOARD, DAY_MS, fsrsRetrievability, fsrsIntervalDays, reviewNodeFsrs, splitSpeechSentences, createStaticStudyTimer, getLocalDayKey } from '../js/study.js';
@@ -498,6 +498,99 @@ test('19. v9 obstacle-avoiding edges, parallel split, frame CSS color & dock but
   assert.ok(lockedRule && lockedRule[1].includes('var(--sc-border)'), 'Locked .group-frame must use var(--sc-border)');
   const htmlTxt = fsV9.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.ok(htmlTxt.indexOf('id="btnAddFrame"') > 0 && htmlTxt.indexOf('id="btnAddFrame"') < htmlTxt.indexOf('id="aiPopover"'));
+});
+
+test('20. v13 single-source 12 colors, strict #hex sanitizer, negative word cases & filter', () => {
+  assert.equal(SEMANTIC_COLORS.length, 12);
+  for (const c of SEMANTIC_COLORS) {
+    assert.ok(Object.prototype.hasOwnProperty.call(COLOR_LABELS, c) && COLOR_LABELS[c].length > 0, 'Missing label for ' + c);
+  }
+  const viewTxt = fsV9.readFileSync(new URL('../js/view.js', import.meta.url), 'utf8');
+  const appTxt = fsV9.readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
+  assert.ok(!/\b(?:const|let|var)\s+COLOR_LABELS\b/.test(viewTxt), 'js/view.js must not duplicate COLOR_LABELS');
+  assert.ok(!/\b(?:const|let|var)\s+COLOR_LABELS\b/.test(appTxt), 'js/app.js must not duplicate COLOR_LABELS');
+
+  assert.equal(hexToHueToken('#DDEEFF', true), 'h:248');
+  assert.equal(hexToHueToken('#DEF', true), 'h:248');
+  assert.equal(hexToHueToken('ddeeff', false), 'h:248');
+  assert.equal(hexToHueToken('ddeeff', true), null);
+  assert.equal(hexToHueToken('bad', true), null);
+  assert.equal(hexToHueToken('ace', true), null);
+  assert.equal(hexToHueToken('add', true), null);
+  assert.equal(hexToHueToken('facade', true), null);
+  assert.equal(hexToHueToken('bad', false), 'h:300');
+  assert.equal(hexToHueToken('#808080', true), 'slate');
+  assert.equal(hexToHueToken('#FFFFFF', true), 'slate');
+  assert.equal(hexToHueToken('#000000', true), 'slate');
+  assert.equal(hexToHueToken('javascript:1', false), null);
+  assert.equal(isCustomHue('h:0'), true);
+  assert.equal(isCustomHue('h:359'), true);
+  assert.equal(isCustomHue('h:360'), false);
+  assert.equal(isCustomHue('h:-1'), false);
+  assert.equal(isCustomHue('h:05'), false);
+  assert.equal(parseCustomHue('h:0'), 0);
+  assert.equal(parseCustomHue('blue'), null);
+
+  for (const badWord of ['bad', 'ace', 'add', 'facade', 'ddeeff', 'h:360', 'h:05', 'bad;color:red']) {
+    assert.equal(sanitizeColor(badWord, 'slate'), 'slate', 'sanitizeColor must reject: ' + badWord);
+    assert.equal(sanitizeColor(badWord, ''), '', 'sanitizeColor empty fallback must reject: ' + badWord);
+  }
+  assert.equal(sanitizeColor('#DDEEFF', ''), 'h:248');
+  assert.equal(sanitizeColor('#DEF', ''), 'h:248');
+  assert.match(sanitizeColor('#BAD', 'slate'), /^h:\d+$/);
+  assert.equal(formatColorLabel('teal'), '松石');
+  assert.equal(formatColorLabel('h:0'), '色相 0°');
+  assert.equal(formatColorLabel('h:248'), '色相 248°');
+  assert.equal(formatColorLabel('none'), '預設無色');
+
+  assert.equal(matchesColorFilter('rose', ''), true);
+  assert.equal(matchesColorFilter('', 'none'), true);
+  assert.equal(matchesColorFilter('rose', 'none'), false);
+  assert.equal(matchesColorFilter('h:248', 'h:248'), true);
+  assert.equal(matchesColorFilter('h:247', 'h:248'), false);
+  const eng = new NotesEngine(createInitialState(1000));
+  assert.equal(eng.ui.colorFilter, '');
+  const n1 = eng.addNode({ title: 'Hex卡', color: '#DDEEFF', x: 20, y: 20 });
+  assert.equal(eng.getBoard().nodes[n1.id].color, 'h:248');
+  eng.updateNode(n1.id, { color: 'facade' });
+  assert.equal(eng.getBoard().nodes[n1.id].color, '');
+  eng.updateNode(n1.id, { color: '#DDEEFF' });
+  assert.equal(eng.getBoard().nodes[n1.id].color, 'h:248');
+  const e1 = eng.getLiveEdges()[0];
+  eng.updateEdge(e1.id, { color: 'ace' });
+  assert.equal(eng.getBoard().edges[e1.id].color, 'slate');
+  eng.updateEdge(e1.id, { color: '#DDEEFF' });
+  assert.equal(eng.getBoard().edges[e1.id].color, 'h:248');
+  const f1 = eng.addFrame({ title: 'Hex框', color: '#DDEEFF', x: 0, y: 0, w: 320, h: 240 });
+  assert.equal(eng.getBoard().frames[f1.id].color, 'h:248');
+  eng.updateFrame(f1.id, { color: 'bad' });
+  assert.equal(eng.getBoard().frames[f1.id].color, 'slate');
+
+  const imp = parseImportPayload(JSON.stringify({
+    format: 'notes-board-import/v1',
+    mode: 'flow',
+    frames: [{ key: 'f1', title: 'F', color: '#DDEEFF', x: 0, y: 0, w: 300, h: 240 }],
+    nodes: [
+      { key: 'n1', title: 'N1', color: 'h:120', frameKey: 'f1', x: 36, y: 56, items: [{ type: 'text', name: 'T', text: 'ok' }] },
+      { key: 'n2', title: 'N2', color: 'facade', frameKey: 'f1', x: 300, y: 56, items: [{ type: 'text', name: 'T', text: 'ok' }] }
+    ],
+    edges: []
+  }));
+  assert.equal(imp.frames[0].color, 'h:248');
+  assert.equal(imp.nodes[0].color, 'h:120');
+  assert.equal(imp.nodes[1].color, '');
+
+  const cssTxt = fsV9.readFileSync(new URL('../css/app.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const lightCustom = cssTxt.match(/(?:^|\n)\[data-color="custom"\]\s*\{([^}]*)\}/);
+  const darkCustom = cssTxt.match(/html\[data-theme="dark"\]\s+\[data-color="custom"\]\s*\{([^}]*)\}/);
+  const wheelBlock = cssTxt.match(/\.hue-wheel\s*\{([^}]*)\}/);
+  assert.ok(lightCustom && lightCustom[1].includes('--sc-h') && lightCustom[1].includes('oklch('), 'Missing light custom hue rule');
+  assert.ok(darkCustom && darkCustom[1].includes('--sc-h') && darkCustom[1].includes('oklch('), 'Missing dark custom hue rule');
+  assert.ok(wheelBlock && wheelBlock[1].includes('conic-gradient('), 'Missing conic-gradient wheel');
+  const htmlTxt = fsV9.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const btnMatch = htmlTxt.match(/<button[^>]*id="btnColorFilter"[^>]*>/);
+  assert.ok(btnMatch && !btnMatch[0].includes('only-study'), '#btnColorFilter must be universal (no only-study)');
+  assert.ok(htmlTxt.includes('id="colorFilterPopover"'), 'Missing #colorFilterPopover');
 });
 
 console.log('ALL ' + passed + ' TESTS PASSED.');

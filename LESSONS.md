@@ -61,3 +61,8 @@
 - **現象**：撳「Google 登入並合併同步」完全無反應，彈窗唔關亦無錯誤提示；「開啟原檔」無原檔時同樣靜默。
 - **根因**：首次點擊先順序 `await import()` 3 個 Firebase SDK 再呼 `signInWithPopup`（消耗瀏覽器手勢授權觸發 `auth/popup-blocked`）；`loginBtn` 與兩處 `openBtn` 缺 `try/catch`、全站零 `unhandledrejection`；舊稽核腳本用固定行數視窗掃 `try` 誤中鄰近按鈕。
 - **防範**：`js/net.js` 啟動／開彈窗即並行預載 SDK 令彈窗同步發出，並統一 `formatFirebaseError`；`tools/validate.mjs` 加入大括號作用域 `async` 掃描（忽略正則 `{}`），全倉禁任何未保護 `async` 事件監聽。
+
+## 14. sanitizeColor 誤收無 # 前綴英文字串（bad 被轉成 h:300）
+- 症狀：v13 Part 1 跑 tools/test.mjs Test 11 失敗（實際 h:300，預期 slate）。
+- 根因：hexToHueToken 用 ^#? 令 3/6 字母 [a-f] 無效字串（如 bad -> #bbaadd）被誤當 Hex 色。
+- 永久防線：enum/JSON/備份消毒必呼叫 hexToHueToken(s, true) 強制 # 前綴；UI Hex 框才開 requireHash=false，並必測 bad/ace/add/facade/ddeeff 反例。

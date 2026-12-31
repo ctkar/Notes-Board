@@ -106,7 +106,7 @@ if (/\.world-layer\s*\{[^}]*will-change\s*:\s*transform/i.test(cssClean)) {
 if (!html.includes('id="edgeLabelsLayer"') || !/\.edge-labels-layer\s*\{[^}]*z-index\s*:\s*4/i.test(cssClean) || !/pointer-events\s*:\s*none/i.test(cssClean)) {
   errors.push("v6 guard failed: missing independent .edge-labels-layer z-index:4 / pointer-events:none");
 }
-if (!viewSrc.includes("edgeLabelsLayer") || !viewSrc.includes("lg.dataset.color") || !canvasSrcChk.includes(".edge-label-g") || !dataSrcChk.includes("estimateEdgeLabelWidth")) {
+if (!viewSrc.includes("edgeLabelsLayer") || (!viewSrc.includes("lg.dataset.color") && !viewSrc.includes("applyColorAttr(lg,")) || !canvasSrcChk.includes(".edge-label-g") || !dataSrcChk.includes("estimateEdgeLabelWidth")) {
   errors.push("v6 guard failed: missing edgeLabelsLayer wiring, color inherit, pointerdown guard, or estimateEdgeLabelWidth");
 }
 
@@ -241,6 +241,53 @@ if (!read("js/view.js").includes("此裝置無原檔")) {
 }
 if (!read("css/app.css").includes("/* v10-cloud-auth-status */")) {
   errors.push("v10 guard failed: css/app.css missing v10-cloud-auth-status");
+}
+
+// v13 guard: single-source 12 colors, strict #hex sanitizer, universal filter & custom OKLCH wheel
+const v13DupRe = /\b(?:const|let|var)\s+COLOR_LABELS\b/;
+if (!dataSrcChk.includes("export const COLOR_LABELS =")) {
+  errors.push("v13 guard failed: js/data.js missing single-source COLOR_LABELS");
+}
+for (const rel of jsFiles) {
+  if (rel === "js/data.js") continue;
+  if (v13DupRe.test(read(rel))) errors.push("v13 guard failed: duplicate COLOR_LABELS in " + rel);
+}
+const v13SanSig = "export function sanitizeColor(val, fallback = 'slate') {";
+const v13SanIdx = dataSrcChk.indexOf(v13SanSig);
+const v13SanEnd = v13SanIdx >= 0 ? v10FindBlockEnd(dataSrcChk, v13SanIdx + v13SanSig.length - 1) : -1;
+const v13SanBody = v13SanEnd > v13SanIdx ? dataSrcChk.slice(v13SanIdx, v13SanEnd + 1) : "";
+if (!v13SanBody.includes("hexToHueToken(s, true)") || /hexToHueToken\s*\(\s*[^,)]+\s*\)/.test(v13SanBody) || v13SanBody.includes("false")) {
+  errors.push("v13 guard failed: sanitizeColor must strictly call hexToHueToken(s, true)");
+}
+if (!dataSrcChk.includes("hexToHueToken(raw, requireHash = false)") || !dataSrcChk.includes("export function matchesColorFilter(")) {
+  errors.push("v13 guard failed: js/data.js missing requireHash or matchesColorFilter");
+}
+if (!read("js/engine.js").includes("colorFilter:")) {
+  errors.push("v13 guard failed: js/engine.js missing ui.colorFilter");
+}
+const v13BtnMatch = html.match(/<button[^>]*id="btnColorFilter"[^>]*>/);
+if (!v13BtnMatch || v13BtnMatch[0].includes("only-study") || !html.includes('id="colorFilterPopover"')) {
+  errors.push("v13 guard failed: index.html #btnColorFilter must be universal (no only-study) with #colorFilterPopover");
+}
+for (const tok of ["export function applyColorAttr", "export function buildColorPicker", "matchesColorFilter", "formatColorLabel", "只睇此色", "pointercancel"]) {
+  if (!viewSrc.includes(tok)) errors.push("v13 guard failed: js/view.js missing " + tok);
+}
+for (const tok of ["btnColorFilter", "colorFilterPopover", "buildColorPicker", "renderColorFilterMenu", "onToggleColorFilter"]) {
+  if (!v10App.includes(tok)) errors.push("v13 guard failed: js/app.js missing " + tok);
+}
+const v13SceneSig = "function applySceneMode(mode) {";
+const v13SceneIdx = v10App.indexOf(v13SceneSig);
+const v13SceneEnd = v13SceneIdx >= 0 ? v10FindBlockEnd(v10App, v13SceneIdx + v13SceneSig.length - 1) : -1;
+const v13SceneBody = v13SceneEnd > v13SceneIdx ? v10App.slice(v13SceneIdx, v13SceneEnd + 1) : "";
+if (!v13SceneBody || v13SceneBody.includes("colorFilter")) {
+  errors.push("v13 guard failed: applySceneMode must not reset colorFilter");
+}
+const v13LightCss = cssClean.match(/(?:^|\n)\[data-color="custom"\]\s*\{([^}]*)\}/);
+const v13DarkCss = cssClean.match(/html\[data-theme="dark"\]\s+\[data-color="custom"\]\s*\{([^}]*)\}/);
+const v13WheelCss = cssClean.match(/\.hue-wheel\s*\{([^}]*)\}/);
+const v13DimCss = cssClean.match(/\.group-frame\.filter-dim\s*\{([^}]*)\}/);
+if (!read("css/app.css").includes("/* v13-custom-hue-and-color-filter */") || !v13LightCss || !v13LightCss[1].includes("--sc-h") || !v13LightCss[1].includes("oklch(") || !v13DarkCss || !v13DarkCss[1].includes("--sc-h") || !v13DarkCss[1].includes("oklch(") || !v13WheelCss || !v13WheelCss[1].includes("conic-gradient(") || !v13DimCss || !v13DimCss[1].includes("pointer-events: none")) {
+  errors.push("v13 guard failed: css/app.css missing dual-theme custom hue, conic-gradient wheel, or filter-dim rule");
 }
 
 if (errors.length) {

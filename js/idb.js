@@ -1,4 +1,4 @@
-import { CLOUDINARY_CONFIG, isCloudinaryReady } from './firebase-config.js?v=v12';
+import { CLOUDINARY_CONFIG, isCloudinaryReady } from './firebase-config.js?v=v13';
 
 const DB_NAME = 'NotesBoardDB';
 const DB_VER = 1;

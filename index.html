@@ -6,9 +6,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="theme-color" content="#151a21">
-  <title>Notes 無限溫習白板 v12</title>
+  <title>Notes 無限溫習白板 v13</title>
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./css/app.css?v=v12">
+  <link rel="stylesheet" href="./css/app.css?v=v13">
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -16,7 +16,7 @@
       <div class="topbar-group">
         <button class="icon-btn" id="btnSidebarToggle" type="button" aria-label="開關科目欄" title="科目欄"></button>
         <span class="brand-title" id="activeBoardTitle">CHIN</span>
-        <span class="ver-badge" id="appVerBadge">v12</span>
+        <span class="ver-badge" id="appVerBadge">v13</span>
       </div>
       <div class="topbar-search">
         <div class="topbar-search-box">
@@ -32,6 +32,10 @@
       <div class="topbar-group topbar-tools">
         <button class="icon-btn" id="btnUndo" type="button" aria-label="復原" title="復原 (Ctrl+Z)"></button>
         <button class="icon-btn" id="btnRedo" type="button" aria-label="重做" title="重做 (Ctrl+Y)"></button>
+        <div class="menu-anchor">
+          <button class="chip-btn" id="btnColorFilter" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="按顏色篩選" title="按顏色篩選節點與分區"></button>
+          <div class="popover-menu hidden" id="colorFilterPopover" role="menu" aria-label="顏色篩選選單"></div>
+        </div>
         <button class="chip-btn only-study" id="btnUnread" type="button" aria-label="只睇未熟" title="只睇紅燈未熟"></button>
         <button class="chip-btn only-study" id="btnMaskMode" type="button" aria-label="遮罩自測" title="文字/圖片遮罩自測"></button>
         <div class="menu-anchor">
@@ -143,6 +147,6 @@
   <div class="toast hidden" id="toastBox" role="status" aria-live="polite"></div>
   <input type="file" id="hiddenFileInput" class="hidden" multiple accept="image/*,.pdf,.doc,.docx,.txt,.md">
   <input type="file" id="hiddenJsonInput" class="hidden" accept=".json,application/json">
-  <script type="module" src="./js/app.js?v=v12"></script>
+  <script type="module" src="./js/app.js?v=v13"></script>
 </body>
 </html>

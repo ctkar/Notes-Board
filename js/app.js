@@ -1,11 +1,11 @@
-import { NODE_LAYOUT_W, NODE_LAYOUT_H, SEMANTIC_COLORS, createInitialState, sanitizeEdgeProps, uid } from './data.js?v=v12';
-import { putBlob, uploadToCloudinary } from './idb.js?v=v12';
-import { NotesEngine } from './engine.js?v=v12';
-import { getCloudProjectId, getCurrentUser, initAuthState, isCloudConfigured, loadLocalState, preloadFirebase, saveLocalState, signInGoogle, signInGoogleRedirect, signOutGoogle, syncWithCloud } from './net.js?v=v12';
-import { compileBoardMarkdown, compileWeaknessMarkdown } from './export.js?v=v12';
-import { TTS_LANGS, createStaticStudyTimer, reviewNodeFsrs, sanitizeSrsState } from './study.js?v=v12';
-import { CanvasController } from './canvas.js?v=v12';
-import { WhiteboardView, makeIcon, setBtnContent, setPopoverRow } from './view.js?v=v12';
+import { NODE_LAYOUT_W, NODE_LAYOUT_H, SEMANTIC_COLORS, createInitialState, formatColorLabel, parseCustomHue, sanitizeEdgeProps, uid } from './data.js?v=v13';
+import { putBlob, uploadToCloudinary } from './idb.js?v=v13';
+import { NotesEngine } from './engine.js?v=v13';
+import { getCloudProjectId, getCurrentUser, initAuthState, isCloudConfigured, loadLocalState, preloadFirebase, saveLocalState, signInGoogle, signInGoogleRedirect, signOutGoogle, syncWithCloud } from './net.js?v=v13';
+import { compileBoardMarkdown, compileWeaknessMarkdown } from './export.js?v=v13';
+import { TTS_LANGS, createStaticStudyTimer, reviewNodeFsrs, sanitizeSrsState } from './study.js?v=v13';
+import { CanvasController } from './canvas.js?v=v13';
+import { WhiteboardView, applyColorAttr, buildColorPicker, makeIcon, setBtnContent, setPopoverRow } from './view.js?v=v13';
 
 const els = {
   sidebar: document.getElementById("sidebar"),
@@ -43,6 +43,8 @@ const els = {
   btnTimerFlow: document.getElementById("btnTimerFlow"),
   btnTimerPause: document.getElementById("btnTimerPause"),
   btnTimerReset: document.getElementById("btnTimerReset"),
+  btnColorFilter: document.getElementById("btnColorFilter"),
+  colorFilterPopover: document.getElementById("colorFilterPopover"),
   morePopover: document.getElementById("morePopover"),
   aiPopover: document.getElementById("aiPopover"),
   btnMoreMenu: document.getElementById("btnMoreMenu"),
@@ -107,9 +109,11 @@ function showHealthBar(text, allowUndo = false) {
 }
 
 function closeAllPopovers() {
+  els.colorFilterPopover.classList.add("hidden");
   els.morePopover.classList.add("hidden");
   els.aiPopover.classList.add("hidden");
   els.timerPopover.classList.add("hidden");
+  els.btnColorFilter.setAttribute("aria-expanded", "false");
   els.btnMoreMenu.setAttribute("aria-expanded", "false");
   els.btnAIMenu.setAttribute("aria-expanded", "false");
   els.btnTimerMenu.setAttribute("aria-expanded", "false");
@@ -175,12 +179,6 @@ els.modalBackdrop.addEventListener("click", (e) => {
   if (e.target === els.modalBackdrop) closeModal();
 });
 
-const COLOR_LABELS = {
-  slate: "岩灰", blue: "靛藍", sky: "晴藍", indigo: "深靛",
-  purple: "煙紫", plum: "梅粉", rose: "莓紅", coral: "珊瑚",
-  amber: "琥珀", olive: "橄欖", sage: "苔綠", teal: "松石"
-};
-
 function buildSegGroup(labelText, options, initialVal, onPick) {
   const fg = document.createElement("div");
   fg.className = "field-group";
@@ -208,32 +206,13 @@ function buildSegGroup(labelText, options, initialVal, onPick) {
 }
 
 function buildColorSwatches(labelText, initialVal, onPick) {
-  const fg = document.createElement("div");
-  fg.className = "field-group";
-  const lbl = document.createElement("span");
-  lbl.className = "field-label";
-  lbl.textContent = labelText;
-  const row = document.createElement("div");
-  row.className = "color-swatch-row";
-  const btns = [];
-  for (const c of SEMANTIC_COLORS) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "color-swatch" + (c === initialVal ? " active" : "");
-    b.dataset.color = c;
-    const cLabel = COLOR_LABELS[c] || c;
-    b.setAttribute("aria-label", cLabel);
-    b.title = cLabel;
-    b.addEventListener("click", () => {
-      for (const x of btns) x.classList.remove("active");
-      b.classList.add("active");
-      onPick(c);
-    });
-    btns.push(b);
-    row.appendChild(b);
-  }
-  fg.append(lbl, row);
-  return fg;
+  return buildColorPicker({
+    labelText,
+    value: initialVal,
+    allowClear: false,
+    autoOpenCustom: true,
+    onChange: (v) => onPick(v)
+  });
 }
 
 function updateBackupAgeNote() {
@@ -257,6 +236,12 @@ const view = new WhiteboardView(engine, els, {
   },
   onStackAdd: (nid) => {
     openAddContentModal(nid);
+  },
+  onToggleColorFilter: (val) => {
+    const key = String(val || "").trim().toLowerCase();
+    engine.ui.colorFilter = engine.ui.colorFilter === key ? "" : key;
+    syncToolbarState();
+    view.renderAll();
   },
   onEditEdge: (eid) => {
     const e = engine.getBoard().edges[eid];
@@ -793,11 +778,103 @@ function applyTheme(theme) {
   view.renderMinimap();
 }
 
+function renderColorFilterMenu() {
+  const pop = els.colorFilterPopover;
+  if (!pop) return;
+  pop.replaceChildren();
+  const cf = engine.ui.colorFilter || "";
+  const nodes = engine.getLiveNodes();
+  const counts = new Map();
+  let noneCount = 0;
+  for (const n of nodes) {
+    const c = String(n.color || "").trim().toLowerCase();
+    if (!c) noneCount++;
+    else counts.set(c, (counts.get(c) || 0) + 1);
+  }
+  const makeRow = (val, label, count, showDot) => {
+    const active = cf === val;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "color-filter-row" + (active ? " active" : "");
+    btn.setAttribute("role", "menuitemradio");
+    btn.setAttribute("aria-checked", active ? "true" : "false");
+    const left = document.createElement("span");
+    left.className = "color-filter-left";
+    if (showDot) {
+      const dot = document.createElement("span");
+      dot.className = "color-dot" + (val === "none" ? " is-none" : "");
+      if (val !== "none") applyColorAttr(dot, val);
+      left.appendChild(dot);
+    } else {
+      left.appendChild(makeIcon("layers", 14));
+    }
+    const txt = document.createElement("span");
+    txt.textContent = label;
+    left.appendChild(txt);
+    const cnt = document.createElement("span");
+    cnt.className = "color-filter-count";
+    cnt.textContent = String(count);
+    btn.append(left, cnt);
+    btn.addEventListener("click", () => {
+      engine.ui.colorFilter = (val && cf === val) ? "" : val;
+      syncToolbarState();
+      closeAllPopovers();
+      view.renderAll();
+    });
+    return btn;
+  };
+
+  pop.appendChild(makeRow("", "全部顏色", nodes.length, false));
+  const entries = [];
+  if (noneCount > 0 || cf === "none") entries.push(["none", noneCount]);
+  for (const c of SEMANTIC_COLORS) {
+    const cnt = counts.get(c) || 0;
+    if (cnt > 0 || cf === c) entries.push([c, cnt]);
+  }
+  const customKeys = [];
+  for (const k of counts.keys()) {
+    if (parseCustomHue(k) !== null) customKeys.push(k);
+  }
+  if (parseCustomHue(cf) !== null && !customKeys.includes(cf)) customKeys.push(cf);
+  customKeys.sort((a, z) => (parseCustomHue(a) || 0) - (parseCustomHue(z) || 0));
+  for (const k of customKeys) entries.push([k, counts.get(k) || 0]);
+
+  if (entries.length) {
+    const sep = document.createElement("div");
+    sep.className = "popover-sep";
+    pop.appendChild(sep);
+    for (const [val, cnt] of entries) {
+      pop.appendChild(makeRow(val, formatColorLabel(val), cnt, true));
+    }
+  } else {
+    const note = document.createElement("div");
+    note.className = "popover-note";
+    note.textContent = "呢科暫無筆記卡片";
+    pop.appendChild(note);
+  }
+}
+
 function syncToolbarState() {
   document.getElementById("btnUndo").disabled = !engine.undoStack.length;
   document.getElementById("btnRedo").disabled = !engine.redoStack.length;
   setPopoverRow(document.getElementById("btnMagnet"), "magnet", "磁吸對齊", engine.ui.magnetOn ? "開" : "關", engine.ui.magnetOn);
   setPopoverRow(document.getElementById("btnBoxSelect"), "box", "框選多拉", canvas.boxSelectMode ? "開" : "關", canvas.boxSelectMode);
+  const cf = engine.ui.colorFilter || "";
+  els.btnColorFilter.classList.toggle("active", Boolean(cf));
+  els.btnColorFilter.replaceChildren();
+  if (cf) {
+    const dot = document.createElement("span");
+    dot.className = "color-dot" + (cf === "none" ? " is-none" : "");
+    if (cf !== "none") applyColorAttr(dot, cf);
+    const lbl = document.createElement("span");
+    const h = parseCustomHue(cf);
+    lbl.textContent = cf === "none" ? "無色" : (h !== null ? h + "°" : formatColorLabel(cf));
+    els.btnColorFilter.append(dot, lbl);
+    els.btnColorFilter.setAttribute("aria-label", "按顏色篩選：目前 " + formatColorLabel(cf));
+  } else {
+    setBtnContent(els.btnColorFilter, "filter", "篩色");
+    els.btnColorFilter.setAttribute("aria-label", "按顏色篩選");
+  }
   document.getElementById("btnUnread").classList.toggle("active", engine.ui.unreadOnly);
   document.getElementById("btnMaskMode").classList.toggle("active", engine.ui.selfTestMask);
   document.getElementById("btnConnect").classList.toggle("active", engine.ui.connectMode);
@@ -959,6 +1036,7 @@ function initIconsAndBindings() {
   setBtnContent(document.getElementById("btnSidebarToggle"), "menu", "");
   setBtnContent(document.getElementById("btnUndo"), "undo", "");
   setBtnContent(document.getElementById("btnRedo"), "redo", "");
+  setBtnContent(els.btnColorFilter, "filter", "篩色");
   setBtnContent(document.getElementById("btnUnread"), "filter", "未熟");
   setBtnContent(document.getElementById("btnMaskMode"), "eyeOff", "自測");
   setBtnContent(els.btnMoreMenu, "sliders", "更多");
@@ -990,6 +1068,12 @@ function initIconsAndBindings() {
   document.getElementById("btnSceneBuild").addEventListener("click", () => applySceneMode("build"));
   document.getElementById("btnSceneStudy").addEventListener("click", () => applySceneMode("study"));
 
+  els.btnColorFilter.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const wasOpen = !els.colorFilterPopover.classList.contains("hidden");
+    if (!wasOpen) renderColorFilterMenu();
+    togglePopover(els.colorFilterPopover, els.btnColorFilter);
+  });
   els.btnMoreMenu.addEventListener("click", (e) => { e.stopPropagation(); togglePopover(els.morePopover, els.btnMoreMenu); });
   els.btnAIMenu.addEventListener("click", (e) => { e.stopPropagation(); togglePopover(els.aiPopover, els.btnAIMenu); });
   els.btnTimerMenu.addEventListener("click", (e) => { e.stopPropagation(); togglePopover(els.timerPopover, els.btnTimerMenu); });

@@ -1,5 +1,5 @@
-import { FIREBASE_CONFIG, FIRESTORE_ROOT, isFirebaseReady } from './firebase-config.js?v=v12';
-import { stripBinaryForCloud } from './data.js?v=v12';
+import { FIREBASE_CONFIG, FIRESTORE_ROOT, isFirebaseReady } from './firebase-config.js?v=v13';
+import { stripBinaryForCloud } from './data.js?v=v13';
 
 const LOCAL_KEY = 'notes_board_v1_state';
 let fb = null;

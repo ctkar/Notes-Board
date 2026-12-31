@@ -1,6 +1,6 @@
-import { getBlob } from './idb.js?v=v12';
-import { SEMANTIC_COLORS, NODE_LAYOUT_W, NODE_LAYOUT_H, sanitizeCloudUrl, sanitizeEdgeProps, estimateEdgeLabelWidth, splitTitleBadge } from './data.js?v=v12';
-import { DAY_MS, TTS_LANGS, createSpeechQueue, sanitizeHqas, sanitizeSrsState, splitSpeechSentences } from './study.js?v=v12';
+import { getBlob } from './idb.js?v=v13';
+import { SEMANTIC_COLORS, COLOR_LABELS, NODE_LAYOUT_W, NODE_LAYOUT_H, sanitizeCloudUrl, sanitizeColor, sanitizeEdgeProps, isCustomHue, parseCustomHue, hexToHueToken, formatColorLabel, matchesColorFilter, estimateEdgeLabelWidth, splitTitleBadge } from './data.js?v=v13';
+import { DAY_MS, TTS_LANGS, createSpeechQueue, sanitizeHqas, sanitizeSrsState, splitSpeechSentences } from './study.js?v=v13';
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -49,7 +49,6 @@ const ICON_PATHS = {
   alert: [["circle", { cx: 12, cy: 12, r: 9 }], ["line", { x1: 12, y1: 8, x2: 12, y2: 12 }], ["line", { x1: 12, y1: 16, x2: 12.01, y2: 16 }]]
 };
 
-const COLOR_LABELS = { slate: "岩灰", blue: "靛藍", purple: "煙紫", rose: "莓紅", amber: "琥珀", sage: "苔綠" };
 const TTS_LABELS = { "zh-HK": "粵", "zh-TW": "國", "en-US": "EN" };
 
 export function makeIcon(name, size = 17) {
@@ -284,6 +283,296 @@ function formatDueBrief(srs, now) {
   return Math.max(1, Math.round(diffMs / DAY_MS)) + "日後";
 }
 
+export function applyColorAttr(el, colorVal) {
+  if (!el) return;
+  const s = sanitizeColor(colorVal, "");
+  if (!s) {
+    el.removeAttribute("data-color");
+    el.style.removeProperty("--sc-h");
+    return;
+  }
+  const hue = parseCustomHue(s);
+  if (hue !== null) {
+    el.dataset.color = "custom";
+    el.style.setProperty("--sc-h", String(hue));
+  } else {
+    el.dataset.color = s;
+    el.style.removeProperty("--sc-h");
+  }
+}
+
+export function buildColorPicker(opts = {}) {
+  const labelText = opts.labelText || "";
+  const allowClear = Boolean(opts.allowClear);
+  const clearLabel = opts.clearLabel || "預設";
+  const onChange = typeof opts.onChange === "function" ? opts.onChange : () => {};
+  const onCancel = typeof opts.onCancel === "function" ? opts.onCancel : () => {};
+  const onToggleWheel = typeof opts.onToggleWheel === "function" ? opts.onToggleWheel : null;
+  const extraTools = Array.isArray(opts.extraTools) ? opts.extraTools : [];
+  let curVal = sanitizeColor(opts.value, "");
+  let wheelOpen = Boolean(opts.open || (opts.autoOpenCustom && isCustomHue(curVal)));
+  let dragState = null;
+
+  const wrap = document.createElement("div");
+  wrap.className = labelText ? "field-group color-picker-wrap" : "color-picker-wrap";
+  if (labelText) {
+    const lbl = document.createElement("span");
+    lbl.className = "field-label";
+    lbl.textContent = labelText;
+    wrap.appendChild(lbl);
+  }
+
+  const row = document.createElement("div");
+  row.className = "color-swatch-row";
+  let clrBtn = null;
+  if (allowClear) {
+    clrBtn = document.createElement("button");
+    clrBtn.type = "button";
+    clrBtn.className = "color-swatch is-clear";
+    clrBtn.textContent = clearLabel;
+    clrBtn.setAttribute("aria-label", clearLabel);
+    row.appendChild(clrBtn);
+  }
+  const swatchBtns = [];
+  for (const c of SEMANTIC_COLORS) {
+    const sw = document.createElement("button");
+    sw.type = "button";
+    sw.className = "color-swatch";
+    applyColorAttr(sw, c);
+    const cLabel = COLOR_LABELS[c] || c;
+    sw.setAttribute("aria-label", cLabel);
+    sw.title = cLabel;
+    swatchBtns.push([c, sw]);
+    row.appendChild(sw);
+  }
+
+  const tools = document.createElement("div");
+  tools.className = "color-picker-tools";
+  const wheelBtn = document.createElement("button");
+  wheelBtn.type = "button";
+  wheelBtn.className = "color-tool-btn";
+  wheelBtn.style.display = "inline-flex";
+  wheelBtn.style.alignItems = "center";
+  wheelBtn.style.gap = "6px";
+  wheelBtn.setAttribute("aria-expanded", wheelOpen ? "true" : "false");
+  const wheelBtnDot = document.createElement("span");
+  wheelBtnDot.className = "color-dot";
+  const wheelBtnTxt = document.createElement("span");
+  tools.appendChild(wheelBtn);
+  for (const ex of extraTools) tools.appendChild(ex);
+
+  const panel = document.createElement("div");
+  panel.className = "color-wheel-panel" + (wheelOpen ? "" : " hidden");
+  const wheel = document.createElement("div");
+  wheel.className = "hue-wheel";
+  wheel.setAttribute("role", "slider");
+  wheel.setAttribute("aria-label", "自訂色相輪");
+  wheel.setAttribute("aria-valuemin", "0");
+  wheel.setAttribute("aria-valuemax", "359");
+  const core = document.createElement("div");
+  core.className = "hue-wheel-core";
+  const coreSwatch = document.createElement("span");
+  coreSwatch.className = "hue-wheel-swatch";
+  const coreDeg = document.createElement("span");
+  coreDeg.className = "hue-wheel-deg";
+  core.append(coreSwatch, coreDeg);
+  const thumb = document.createElement("span");
+  thumb.className = "hue-wheel-thumb";
+  wheel.append(core, thumb);
+
+  const hexCol = document.createElement("div");
+  hexCol.className = "color-hex-col";
+  const hexRow = document.createElement("div");
+  hexRow.className = "color-hex-row";
+  const hexInp = document.createElement("input");
+  hexInp.type = "text";
+  hexInp.className = "color-hex-inp";
+  hexInp.maxLength = 7;
+  hexInp.placeholder = "#DDEEFF";
+  hexInp.setAttribute("aria-label", "輸入 Hex 色碼");
+  hexInp.autocomplete = "off";
+  hexInp.spellcheck = false;
+  const applyBtn = document.createElement("button");
+  applyBtn.type = "button";
+  applyBtn.className = "color-tool-btn";
+  applyBtn.textContent = "套用";
+  hexRow.append(hexInp, applyBtn);
+  const hint = document.createElement("div");
+  hint.className = "color-hex-hint";
+  hint.textContent = "輸入 Hex（如 #DDEEFF），自動轉 OKLCH 色相";
+  hexCol.append(hexRow, hint);
+  panel.append(wheel, hexCol);
+
+  const syncUI = (previewVal) => {
+    const pv = previewVal === undefined ? curVal : previewVal;
+    if (clrBtn) clrBtn.classList.toggle("active", !pv);
+    for (const [c, sw] of swatchBtns) sw.classList.toggle("active", pv === c);
+    const pHue = parseCustomHue(pv);
+    wheelBtn.classList.toggle("active", wheelOpen || pHue !== null);
+    wheelBtn.setAttribute("aria-expanded", wheelOpen ? "true" : "false");
+    wheelBtn.replaceChildren();
+    if (pHue !== null) {
+      applyColorAttr(wheelBtnDot, pv);
+      wheelBtnTxt.textContent = "色相 " + pHue + "°";
+      wheelBtn.append(wheelBtnDot, wheelBtnTxt);
+      wheel.setAttribute("aria-valuenow", String(pHue));
+    } else {
+      wheelBtnTxt.textContent = "自訂色相";
+      wheelBtn.appendChild(wheelBtnTxt);
+      wheel.removeAttribute("aria-valuenow");
+    }
+    applyColorAttr(coreSwatch, pv || "slate");
+    coreDeg.textContent = pHue !== null ? (pHue + "°") : formatColorLabel(pv);
+    if (pHue === null) {
+      thumb.classList.add("hidden");
+    } else {
+      const rad = (pHue * Math.PI) / 180;
+      thumb.classList.remove("hidden");
+      thumb.style.left = (50 + 39.4 * Math.cos(rad)).toFixed(2) + "%";
+      thumb.style.top = (50 + 39.4 * Math.sin(rad)).toFixed(2) + "%";
+      applyColorAttr(thumb, pv);
+    }
+  };
+
+  const pickHueFromEvent = (ev) => {
+    const rect = wheel.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const dx = ev.clientX - (rect.left + rect.width / 2);
+    const dy = ev.clientY - (rect.top + rect.height / 2);
+    if (Math.hypot(dx, dy) < 8) return null;
+    let deg = Math.round((Math.atan2(dy, dx) * 180) / Math.PI);
+    if (deg < 0) deg += 360;
+    if (deg >= 360) deg -= 360;
+    return "h:" + deg;
+  };
+
+  const applyHex = () => {
+    const raw = String(hexInp.value || "").trim();
+    const tok = hexToHueToken(raw, false);
+    if (!tok) {
+      hint.classList.add("is-err");
+      hint.textContent = "格式錯誤：請輸入 3 或 6 位 Hex（如 #DDEEFF）";
+      hexInp.focus();
+      return;
+    }
+    hexInp.value = (raw.startsWith("#") ? raw : "#" + raw).toUpperCase();
+    curVal = tok;
+    hint.classList.remove("is-err");
+    hint.textContent = "已套用 " + formatColorLabel(tok) + (tok === "slate" ? "（灰階）" : "");
+    syncUI(curVal);
+    onChange(curVal, true);
+  };
+
+  if (clrBtn) {
+    clrBtn.addEventListener("click", () => {
+      curVal = "";
+      hexInp.value = "";
+      hint.classList.remove("is-err");
+      hint.textContent = "輸入 Hex（如 #DDEEFF），自動轉 OKLCH 色相";
+      syncUI(curVal);
+      onChange(curVal, true);
+    });
+  }
+  for (const [c, sw] of swatchBtns) {
+    sw.addEventListener("click", () => {
+      curVal = c;
+      hexInp.value = "";
+      hint.classList.remove("is-err");
+      hint.textContent = "已選 " + (COLOR_LABELS[c] || c);
+      syncUI(curVal);
+      onChange(curVal, true);
+    });
+  }
+  wheelBtn.addEventListener("click", () => {
+    wheelOpen = !wheelOpen;
+    panel.classList.toggle("hidden", !wheelOpen);
+    syncUI(curVal);
+    if (onToggleWheel) onToggleWheel(wheelOpen);
+  });
+  wheel.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== undefined && ev.button !== 0) return;
+    const tok = pickHueFromEvent(ev);
+    if (!tok) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    try { wheel.setPointerCapture(ev.pointerId); } catch (_) {}
+    dragState = { pointerId: ev.pointerId, lastTok: tok };
+    hint.classList.remove("is-err");
+    hint.textContent = "預覽 " + formatColorLabel(tok);
+    syncUI(tok);
+    onChange(tok, false);
+  });
+  wheel.addEventListener("pointermove", (ev) => {
+    if (!dragState || dragState.pointerId !== ev.pointerId) return;
+    const tok = pickHueFromEvent(ev);
+    if (!tok || tok === dragState.lastTok) return;
+    dragState.lastTok = tok;
+    hint.classList.remove("is-err");
+    hint.textContent = "預覽 " + formatColorLabel(tok);
+    syncUI(tok);
+    onChange(tok, false);
+  });
+  const finishWheelDrag = (ev) => {
+    if (!dragState || dragState.pointerId !== ev.pointerId) return;
+    const finalTok = dragState.lastTok;
+    const isCancel = ev.type === "pointercancel";
+    dragState = null;
+    try { wheel.releasePointerCapture(ev.pointerId); } catch (_) {}
+    if (isCancel) {
+      hint.classList.remove("is-err");
+      hint.textContent = "已取消拖拉";
+      syncUI(curVal);
+      onCancel();
+      return;
+    }
+    curVal = finalTok;
+    hexInp.value = "";
+    hint.classList.remove("is-err");
+    hint.textContent = "已套用 " + formatColorLabel(curVal);
+    syncUI(curVal);
+    onChange(curVal, true);
+  };
+  wheel.addEventListener("pointerup", finishWheelDrag);
+  wheel.addEventListener("pointercancel", finishWheelDrag);
+  hexInp.addEventListener("input", () => {
+    const raw = String(hexInp.value || "").trim();
+    if (!raw) {
+      hint.classList.remove("is-err");
+      hint.textContent = "輸入 Hex（如 #DDEEFF），自動轉 OKLCH 色相";
+      syncUI(curVal);
+      onChange(curVal, false);
+      return;
+    }
+    const tok = hexToHueToken(raw, false);
+    if (!tok) {
+      hint.classList.add("is-err");
+      hint.textContent = "格式錯誤：請輸入 3 或 6 位 Hex（如 #DDEEFF）";
+      syncUI(curVal);
+      onChange(curVal, false);
+      return;
+    }
+    hint.classList.remove("is-err");
+    hint.textContent = "轉為 " + formatColorLabel(tok) + (tok === "slate" ? "（灰階）" : "");
+    syncUI(tok);
+    onChange(tok, false);
+  });
+  hexInp.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.isComposing && ev.keyCode !== 229) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      applyHex();
+    }
+  });
+  applyBtn.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    applyHex();
+  });
+
+  syncUI(curVal);
+  wrap.append(row, tools, panel);
+  return wrap;
+}
+
 export class WhiteboardView {
   constructor(engine, els, handlers) {
     this.engine = engine;
@@ -295,6 +584,7 @@ export class WhiteboardView {
     this.expandedHqaIds = new Set();
     this.maskStateMap = new Map();
     this.lastDrawerNodeId = null;
+    this.colorWheelOpen = false;
     this.speech = createSpeechQueue();
     this.activeTtsReset = null;
   }
@@ -411,6 +701,15 @@ export class WhiteboardView {
     for (const el of [...layer.children]) existing.set(el.dataset.id, el);
     const keep = new Set();
     const tourFid = this.engine.ui.focusFrameId;
+    const colorFilter = this.engine.ui.colorFilter || "";
+    const matchingFrameIds = new Set();
+    if (colorFilter) {
+      for (const n of this.engine.getLiveNodes()) {
+        if (this.engine.ui.unreadOnly && n.mastery !== "red" && !(n.srs && n.srs.hc)) continue;
+        if (!matchesColorFilter(n.color, colorFilter)) continue;
+        if (n.frameId) matchingFrameIds.add(n.frameId);
+      }
+    }
     for (const f of frames) {
       keep.add(f.id);
       let el = existing.get(f.id);
@@ -458,9 +757,11 @@ export class WhiteboardView {
       el.style.transform = "translate3d(" + f.x + "px," + f.y + "px,0)";
       el.style.width = f.w + "px";
       el.style.height = f.h + "px";
-      el.dataset.color = f.color || "slate";
+      const fColor = f.color || "slate";
+      applyColorAttr(el, fColor);
       el.dataset.locked = f.locked ? "true" : "false";
       el.classList.toggle("tour-active", Boolean(tourFid && tourFid === f.id));
+      el.classList.toggle("filter-dim", Boolean(colorFilter && !matchesColorFilter(fColor, colorFilter) && !matchingFrameIds.has(f.id)));
       el.querySelector(".frame-title").textContent = f.title;
       const lockBtn = el.querySelector(".frame-lock-btn");
       const lk = f.locked ? "lock" : "unlock";
@@ -486,8 +787,10 @@ export class WhiteboardView {
     for (const el of [...layer.children]) existing.set(el.dataset.id, el);
     const keep = new Set();
 
+    const colorFilter = this.engine.ui.colorFilter || "";
     for (const n of nodes) {
       if (this.engine.ui.unreadOnly && n.mastery !== "red" && !(n.srs && n.srs.hc)) continue;
+      if (colorFilter && !matchesColorFilter(n.color, colorFilter)) continue;
       keep.add(n.id);
       let card = existing.get(n.id);
       if (!card) {
@@ -546,7 +849,7 @@ export class WhiteboardView {
       card.dataset.mastery = n.mastery || "none";
       card.dataset.pinned = n.pinned ? "true" : "false";
       card.dataset.hc = isHc ? "true" : "false";
-      if (n.color) card.dataset.color = n.color; else card.removeAttribute("data-color");
+      applyColorAttr(card, n.color || "");
       const cnt = (n.items || []).length;
       card.dataset.stack = cnt >= 2 ? "multi" : "single";
       card.classList.toggle("selected", this.engine.ui.selectedNodeIds.has(n.id));
@@ -640,11 +943,13 @@ export class WhiteboardView {
     const activeId = this.engine.ui.activeNodeId;
     const selIds = this.engine.ui.selectedNodeIds;
 
+    const colorFilter = this.engine.ui.colorFilter || "";
     for (const e of edges) {
       const a = b.nodes[e.from];
       const z = b.nodes[e.to];
       if (!a || !z) continue;
       if (this.engine.ui.unreadOnly && ((a.mastery !== "red" && !(a.srs && a.srs.hc)) || (z.mastery !== "red" && !(z.srs && z.srs.hc)))) continue;
+      if (colorFilter && (!matchesColorFilter(a.color, colorFilter) || !matchesColorFilter(z.color, colorFilter))) continue;
       keep.add(e.id);
       let g = existing.get(e.id);
       if (!g) {
@@ -690,9 +995,9 @@ export class WhiteboardView {
         (Boolean(selIds && selIds.size) && (selIds.has(e.from) || selIds.has(e.to)));
       const dimmed = Boolean(focusSet && !isFocusedEdge);
       g.setAttribute("class", "edge-group" + (isRelated ? " is-related" : ""));
-      g.dataset.color = ep.color;
+      applyColorAttr(g, ep.color);
       g.dataset.dash = ep.dash;
-      lg.dataset.color = ep.color;
+      applyColorAttr(lg, ep.color);
       lg.dataset.dash = ep.dash;
       lg.classList.toggle("dimmed", dimmed);
       lg.classList.toggle("is-focused", isFocusedEdge);
@@ -701,19 +1006,19 @@ export class WhiteboardView {
       const lineEl = g.querySelector(".edge-line");
       lineEl.setAttribute("d", geo.d);
       lineEl.dataset.dash = ep.dash;
-      lineEl.dataset.color = ep.color;
+      applyColorAttr(lineEl, ep.color);
       lineEl.classList.toggle("dimmed", dimmed);
       const arrEnd = g.querySelector(".edge-arrow-end");
       const showEnd = ep.arrow === "end" || ep.arrow === "both";
       arrEnd.classList.toggle("hidden", !showEnd);
       arrEnd.classList.toggle("dimmed", dimmed);
-      arrEnd.dataset.color = ep.color;
+      applyColorAttr(arrEnd, ep.color);
       if (showEnd) arrEnd.setAttribute("d", arrowPathD(geo.x2, geo.y2, geo.endAngle));
       const arrStart = g.querySelector(".edge-arrow-start");
       const showStart = ep.arrow === "both";
       arrStart.classList.toggle("hidden", !showStart);
       arrStart.classList.toggle("dimmed", dimmed);
-      arrStart.dataset.color = ep.color;
+      applyColorAttr(arrStart, ep.color);
       if (showStart) arrStart.setAttribute("d", arrowPathD(geo.x1, geo.y1, geo.startAngle));
       const hasLabel = Boolean(e.label && e.label.trim());
       const shownLabel = hasLabel ? e.label.trim() : "+";
@@ -743,7 +1048,7 @@ export class WhiteboardView {
       rect.setAttribute("y", String((cy - 12).toFixed(1)));
       rect.setAttribute("width", String(item.w));
       rect.setAttribute("height", "24");
-      rect.dataset.color = item.color;
+      applyColorAttr(rect, item.color);
       rect.classList.toggle("is-badge", item.hasLabel);
       const txt = item.lg.querySelector(".edge-label-txt");
       txt.setAttribute("x", String(item.mx.toFixed(1)));
@@ -779,10 +1084,13 @@ export class WhiteboardView {
     minX -= 120; minY -= 120; maxX += 120; maxY += 120;
     const scale = Math.min(cssW / Math.max(1, maxX - minX), cssH / Math.max(1, maxY - minY));
     this.minimapBounds = { minX, minY, scale };
+    const mmFilter = this.engine.ui.colorFilter || "";
     for (const n of nodes) {
+      ctx.globalAlpha = (!mmFilter || matchesColorFilter(n.color, mmFilter)) ? 1 : 0.18;
       ctx.fillStyle = n.mastery === "red" ? "#d64545" : n.mastery === "yellow" ? "#c9971c" : n.mastery === "green" ? "#2d935c" : "#6c7a76";
       ctx.fillRect((n.x - minX) * scale, (n.y - minY) * scale, Math.max(5, (n.w || NODE_LAYOUT_W) * scale), Math.max(4, (n.h || NODE_LAYOUT_H) * scale));
     }
+    ctx.globalAlpha = 1;
     const vp = this.engine.getBoard().viewport || { x: 0, y: 0, scale: 1 };
     const st = this.els.stage.getBoundingClientRect();
     const vx = (-vp.x / vp.scale - minX) * scale;
@@ -1210,6 +1518,7 @@ export class WhiteboardView {
     }
     if (this.lastDrawerNodeId !== node.id) {
       this.lastDrawerNodeId = node.id;
+      this.colorWheelOpen = false;
       this.expandedItemIds.clear();
       if (node.items && node.items[0]) this.expandedItemIds.add(node.items[0].id);
     }
@@ -1289,23 +1598,39 @@ export class WhiteboardView {
     delBtn.addEventListener("click", () => { this.stopSpeech(); this.engine.deleteNodes([node.id]); });
     ctrlRow.append(pinBtn, focusBtn, addStackBtn, delBtn);
 
-    const colorRow = document.createElement("div");
-    colorRow.className = "color-swatch-row";
-    const clrBtn = document.createElement("button");
-    clrBtn.type = "button";
-    clrBtn.className = "color-swatch is-clear" + (!node.color ? " active" : "");
-    clrBtn.textContent = "預設";
-    clrBtn.addEventListener("click", () => this.engine.updateNode(node.id, { color: "" }));
-    colorRow.appendChild(clrBtn);
-    for (const c of SEMANTIC_COLORS) {
-      const sw = document.createElement("button");
-      sw.type = "button";
-      sw.className = "color-swatch" + (node.color === c ? " active" : "");
-      sw.dataset.color = c;
-      sw.setAttribute("aria-label", "節點顏色 " + COLOR_LABELS[c]);
-      sw.addEventListener("click", () => this.engine.updateNode(node.id, { color: c }));
-      colorRow.appendChild(sw);
-    }
+    const nodeFilterKey = node.color || "none";
+    const isFilteringThis = this.engine.ui.colorFilter === nodeFilterKey;
+    const onlyColorBtn = document.createElement("button");
+    onlyColorBtn.type = "button";
+    onlyColorBtn.className = "color-tool-btn" + (isFilteringThis ? " active" : "");
+    onlyColorBtn.setAttribute("aria-pressed", isFilteringThis ? "true" : "false");
+    onlyColorBtn.title = isFilteringThis ? "恢復顯示全部顏色" : ("只睇「" + formatColorLabel(node.color) + "」卡片");
+    onlyColorBtn.textContent = isFilteringThis ? "顯示全部" : "只睇此色";
+    onlyColorBtn.addEventListener("click", () => {
+      if (this.handlers.onToggleColorFilter) {
+        this.handlers.onToggleColorFilter(nodeFilterKey);
+      } else {
+        this.engine.ui.colorFilter = isFilteringThis ? "" : nodeFilterKey;
+        this.renderAll();
+      }
+    });
+    const previewLiveCard = (val) => {
+      const cardEl = [...this.els.nodesLayer.children].find((el) => el.dataset.id === node.id);
+      if (cardEl) applyColorAttr(cardEl, val);
+    };
+    const colorRow = buildColorPicker({
+      value: node.color || "",
+      allowClear: true,
+      clearLabel: "預設",
+      open: this.colorWheelOpen,
+      extraTools: [onlyColorBtn],
+      onToggleWheel: (isOpen) => { this.colorWheelOpen = isOpen; },
+      onCancel: () => previewLiveCard(node.color || ""),
+      onChange: (val, commit) => {
+        if (commit) this.engine.updateNode(node.id, { color: val }, true);
+        else previewLiveCard(val);
+      }
+    });
 
     const srs = sanitizeSrsState(node.srs);
     const isHc = Boolean(srs && srs.hc);
