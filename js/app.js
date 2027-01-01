@@ -1,11 +1,11 @@
-import { NODE_LAYOUT_W, NODE_LAYOUT_H, SEMANTIC_COLORS, createInitialState, formatColorLabel, parseCustomHue, sanitizeEdgeProps, uid } from './data.js?v=v14';
-import { putBlob, uploadToCloudinary } from './idb.js?v=v14';
-import { NotesEngine } from './engine.js?v=v14';
-import { getCloudProjectId, getCurrentUser, initAuthState, isCloudConfigured, loadLocalState, preloadFirebase, saveLocalState, signInGoogle, signInGoogleRedirect, signOutGoogle, syncWithCloud } from './net.js?v=v14';
-import { compileBoardMarkdown, compileWeaknessMarkdown } from './export.js?v=v14';
-import { TTS_LANGS, createStaticStudyTimer, reviewNodeFsrs, sanitizeSrsState } from './study.js?v=v14';
-import { CanvasController } from './canvas.js?v=v14';
-import { WhiteboardView, applyColorAttr, buildColorPicker, makeIcon, setBtnContent, setPopoverRow } from './view.js?v=v14';
+import { NODE_LAYOUT_W, NODE_LAYOUT_H, SEMANTIC_COLORS, createInitialState, formatColorLabel, parseCustomHue, sanitizeEdgeProps, uid } from './data.js?v=v15';
+import { putBlob, uploadToCloudinary } from './idb.js?v=v15';
+import { NotesEngine } from './engine.js?v=v15';
+import { getCloudProjectId, getCurrentUser, initAuthState, isCloudConfigured, loadLocalState, preloadFirebase, saveLocalState, signInGoogle, signInGoogleRedirect, signOutGoogle, syncWithCloud } from './net.js?v=v15';
+import { compileBoardMarkdown, compileWeaknessMarkdown } from './export.js?v=v15';
+import { TTS_LANGS, createStaticStudyTimer, reviewNodeFsrs, sanitizeSrsState } from './study.js?v=v15';
+import { CanvasController } from './canvas.js?v=v15';
+import { WhiteboardView, applyColorAttr, buildColorPicker, makeIcon, setBtnContent, setPopoverRow } from './view.js?v=v15';
 
 const els = {
   sidebar: document.getElementById("sidebar"),

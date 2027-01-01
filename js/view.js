@@ -1,6 +1,6 @@
-import { getBlob } from './idb.js?v=v14';
-import { SEMANTIC_COLORS, COLOR_LABELS, NODE_LAYOUT_W, NODE_LAYOUT_H, sanitizeCloudUrl, sanitizeColor, sanitizeEdgeProps, isCustomHue, parseCustomHue, hexToHueToken, formatColorLabel, matchesColorFilter, estimateEdgeLabelWidth, splitTitleBadge } from './data.js?v=v14';
-import { DAY_MS, TTS_LANGS, createSpeechQueue, sanitizeHqas, sanitizeSrsState, splitSpeechSentences } from './study.js?v=v14';
+import { getBlob } from './idb.js?v=v15';
+import { SEMANTIC_COLORS, COLOR_LABELS, NODE_LAYOUT_W, NODE_LAYOUT_H, sanitizeCloudUrl, sanitizeColor, sanitizeEdgeProps, isCustomHue, parseCustomHue, hexToHueToken, formatColorLabel, matchesColorFilter, estimateEdgeLabelWidth, splitTitleBadge } from './data.js?v=v15';
+import { DAY_MS, TTS_LANGS, createSpeechQueue, sanitizeHqas, sanitizeSrsState, splitSpeechSentences } from './study.js?v=v15';
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -267,12 +267,12 @@ export function computeEdgeGeometry(a, z, style, opts = {}) {
   };
 }
 
-function arrowPathD(x, y, angle, size = 9) {
-  const a1 = angle + Math.PI - 0.48;
-  const a2 = angle + Math.PI + 0.48;
+function arrowPathD(x, y, angle, size = 10) {
+  const a1 = angle + Math.PI - 0.40;
+  const a2 = angle + Math.PI + 0.40;
   return "M " + (x + Math.cos(a1) * size).toFixed(1) + " " + (y + Math.sin(a1) * size).toFixed(1) +
          " L " + x.toFixed(1) + " " + y.toFixed(1) +
-         " L " + (x + Math.cos(a2) * size).toFixed(1) + " " + (y + Math.sin(a2) * size).toFixed(1);
+         " L " + (x + Math.cos(a2) * size).toFixed(1) + " " + (y + Math.sin(a2) * size).toFixed(1) + " Z";
 }
 
 function formatDueBrief(srs, now) {

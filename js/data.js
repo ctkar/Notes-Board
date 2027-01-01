@@ -1,4 +1,4 @@
-import { mergeStudyLog, sanitizeHqas, sanitizeSrsState, sanitizeStudyLog } from './study.js?v=v14';
+import { mergeStudyLog, sanitizeHqas, sanitizeSrsState, sanitizeStudyLog } from './study.js?v=v15';
 
 export const SCHEMA_VER = 1;
 export const DEFAULT_SUBJECTS = ['CHIN', 'ENG', 'MATH'];
